@@ -26,10 +26,10 @@ function render(){
   const label=node("label","Nova posicao");label.htmlFor="pos_"+id;
   const field=node("input");field.id=label.htmlFor;field.maxLength=255;field.autocomplete="off";field.autocapitalize="characters";field.value=d?d.local_novo:(original||"");field.disabled=busy;
   const state=node("small",d?"Salvo no celular":"Sem alteracao");
-  field.addEventListener("change",()=>{
+  field.addEventListener("input",()=>{
    const val=field.value.trim(),next={...drafts};
    if(val===original){delete next[id]}else{next[id]={cod_produto:p.cod_produto,codigo_interno:p.codigo_interno,produto:p.produto,u_localizacao:p.u_localizacao,local_anterior:original,local_novo:val};}
-   if(store(next)){state.textContent=next[id]?"Salvo no celular":"Sem alteracao";card.classList.toggle("pending",!!next[id]);if(pending&&!next[id])render()}else field.value=d?d.local_novo:original;
+   if(store(next)){state.textContent=next[id]?"Salvo no celular":"Sem alteracao";card.classList.toggle("pending",!!next[id]);if(pending&&!next[id])field.addEventListener("blur",()=>{if(pending&&!drafts[id])render()},{once:true})}else field.value=d?d.local_novo:original;
   });
   card.append(label,field,state);
   if(d){const undo=node("button","Desfazer alteracao");undo.type="button";undo.disabled=busy;undo.onclick=()=>{const next={...drafts};delete next[id];if(store(next))render()};card.append(undo)}
