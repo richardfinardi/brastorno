@@ -10,5 +10,7 @@ CREATE TABLE IF NOT EXISTS br_inv_posicao_log (
  cod_empresa integer NOT NULL, cod_produto integer NOT NULL, usuario text NOT NULL,
  local_anterior text NOT NULL, local_novo text NOT NULL, criado_em timestamptz NOT NULL DEFAULT NOW()
 );
+ALTER TABLE br_inv_posicao_log ADD COLUMN IF NOT EXISTS u_local_anterior text;
+ALTER TABLE br_inv_posicao_log ADD COLUMN IF NOT EXISTS u_local_novo text;
 CREATE INDEX IF NOT EXISTS br_inv_posicao_log_prod ON br_inv_posicao_log(cod_empresa,cod_produto,criado_em);
 COMMIT;

@@ -64,6 +64,8 @@ class Item(BaseModel):
     cod_produto: int = Field(gt=0)
     local_anterior: str = Field(max_length=255)
     local_novo: str = Field(max_length=255)
+    u_local_anterior: str = Field(max_length=255)
+    u_local_novo: str = Field(max_length=255)
 
 class Envio(BaseModel):
     itens: list[Item] = Field(min_length=1, max_length=200)
@@ -105,7 +107,7 @@ def revogar(id: uuid.UUID, cod_empresa: int=Query(ge=1,le=6), usuario=Depends(ob
 def perfil(x_inventario_link: str=Header(default=""), usuario=Depends(obter_usuario_logado)):
     with transacao() as cur:
         nome,_,empresa=acesso(cur,usuario,x_inventario_link)
-    return {"usuario":nome,"cod_empresa":empresa}
+    return {"usuario":nome,"cod_empresa":empresa,"versao_posicoes":2}
 
 @router.get("/itens")
 def itens(busca: str=Query(default="",max_length=250), pagina: int=Query(default=1,ge=1,le=100000),
@@ -131,26 +133,33 @@ def enviar(body: Envio, x_inventario_link: str=Header(default=""), usuario=Depen
         nome,link_id,empresa=acesso(cur,usuario,x_inventario_link)
         for i in sorted(body.itens,key=lambda x:x.cod_produto):
             novo=i.local_novo.strip()
-            if any(ord(c)<32 or ord(c)==127 for c in novo):
+            novo_u=i.u_local_novo.strip()
+            if any(ord(c)<32 or ord(c)==127 for c in novo+novo_u):
                 raise HTTPException(422,"Posicao contem caracteres invalidos.")
-            cur.execute("""SELECT COALESCE(localizacao_estoque::text,'')
+            cur.execute("""SELECT COALESCE(localizacao_estoque::text,''), COALESCE(u_localizacao::text,'')
                            FROM tproduto WHERE cod_empresa=%s AND codigo=%s
                            AND COALESCE(inativo,0)=0 FOR UPDATE""",(empresa,i.cod_produto))
             rows=cur.fetchall()
             if len(rows)!=1:
                 raise HTTPException(409,"Produto "+str(i.cod_produto)+" indisponivel.")
-            atual=rows[0][0]
-            if atual==novo:
+            atual,atual_u=rows[0]
+            # Nao sobrescreve campo que o operador nao editou.
+            final=atual if i.local_anterior==novo else novo
+            final_u=atual_u if i.u_local_anterior==novo_u else novo_u
+            if (i.local_anterior!=novo and atual not in (i.local_anterior,novo)) or (i.u_local_anterior!=novo_u and atual_u not in (i.u_local_anterior,novo_u)):
+                raise HTTPException(409,"Produto "+str(i.cod_produto)+": localizacao alterada no CPS. Desfaca o rascunho e consulte novamente. Nenhuma alteracao deste lote foi gravada.")
+            if atual==final and atual_u==final_u:
                 confirmados+=1
                 continue
-            if atual!=i.local_anterior:
-                raise HTTPException(409,"Produto "+str(i.cod_produto)+": posicao mudou no CPS. Desfaca o rascunho e consulte novamente. Nenhuma alteracao deste lote foi gravada.")
-            cur.execute("""UPDATE tproduto SET localizacao_estoque=%s
-                           WHERE cod_empresa=%s AND codigo=%s""",(novo,empresa,i.cod_produto))
+            cur.execute("""UPDATE tproduto SET
+                           localizacao_estoque=CASE WHEN %s THEN %s ELSE localizacao_estoque END,
+                           u_localizacao=CASE WHEN %s THEN %s ELSE u_localizacao END
+                           WHERE cod_empresa=%s AND codigo=%s""",
+                        (atual!=final,final,atual_u!=final_u,final_u,empresa,i.cod_produto))
             if cur.rowcount!=1:
                 raise HTTPException(409,"Falha na atualizacao do produto.")
             cur.execute("""INSERT INTO br_inv_posicao_log
-                           (link_id,cod_empresa,cod_produto,usuario,local_anterior,local_novo)
-                           VALUES (%s,%s,%s,%s,%s,%s)""",(link_id,empresa,i.cod_produto,nome,atual,novo))
+                           (link_id,cod_empresa,cod_produto,usuario,local_anterior,local_novo,u_local_anterior,u_local_novo)
+                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",(link_id,empresa,i.cod_produto,nome,atual,final,atual_u,final_u))
             confirmados+=1
     return {"confirmados":confirmados}

@@ -136,7 +136,7 @@
  <div class="config-titulo"><div><h2>Link de atualizacao de posicoes</h2><p>Acesso pelo celular, sem distribuicao. Login CPS com U_INVENT. Altera apenas a posicao, sem conferencia.</p></div></div>
  <div class="config-flex"><div class="campo"><label>VALIDADE DO LINK</label><select id="diasLinkPosicoes"><option value="1">1 dia</option><option value="3">3 dias</option><option value="7" selected>7 dias</option><option value="14">14 dias</option></select></div><button type="button" class="destaque" id="btnGerarLinkPosicoes" onclick="BRGerarLinkPosicoes()">Gerar novo link</button><button type="button" onclick="BRListarLinksPosicoes()">Atualizar lista</button></div>
  <div id="linkGeradoPosicoes" hidden><label for="campoLinkPosicoes">LINK GERADO</label><div class="link-publico-flex"><input id="campoLinkPosicoes" readonly><button type="button" onclick="BRCopiarLinkPosicoes()">Copiar link</button></div></div>
- <p class="info-suave">As alteracoes ficam no celular ate o envio. O envio grava TPRODUTO.LOCALIZACAO_ESTOQUE, sem modificar saldos ou contagens.</p><div id="listaLinksPosicoes" class="lista-links-contagem"></div>
+ <p class="info-suave">As alteracoes ficam no celular ate o envio. O envio atualiza TPRODUTO.LOCALIZACAO_ESTOQUE e TPRODUTO.U_LOCALIZACAO, sem modificar saldos ou contagens.</p><div id="listaLinksPosicoes" class="lista-links-contagem"></div>
  </div></div></section>
 
 <section id="contados" class="painel" data-gestor hidden>

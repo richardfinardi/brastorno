@@ -21,18 +21,27 @@ function render(){
  visible.forEach(p=>{
   const id=String(p.cod_produto),d=drafts[id],card=node("article",undefined,"card"+(d?" pending":""));
   card.append(node("div",p.codigo_interno||"#"+id,"code"),node("h2",p.produto));
-  const original=d?d.local_anterior:p.localizacao_estoque;
-  card.append(node("p","Local auxiliar: "+(p.u_localizacao||"Nao informado")),node("p","Posicao atual: "+(original||"Sem posicao")));
-  const label=node("label","Nova posicao");label.htmlFor="pos_"+id;
-  const field=node("input");field.id=label.htmlFor;field.maxLength=255;field.autocomplete="off";field.autocapitalize="characters";field.value=d?d.local_novo:(original||"");field.disabled=busy;
+  const original=d?d.local_anterior:String(p.localizacao_estoque??"");
+  const originalU=d?d.u_local_anterior:String(p.u_localizacao??"");
   const state=node("small",d?"Salvo no celular":"Sem alteracao");
-  field.addEventListener("input",()=>{
-   const val=field.value.trim(),next={...drafts};
-   if(val===original){delete next[id]}else{next[id]={cod_produto:p.cod_produto,codigo_interno:p.codigo_interno,produto:p.produto,u_localizacao:p.u_localizacao,local_anterior:original,local_novo:val};}
-   if(store(next)){state.textContent=next[id]?"Salvo no celular":"Sem alteracao";card.classList.toggle("pending",!!next[id]);if(pending&&!next[id])field.addEventListener("blur",()=>{if(pending&&!drafts[id])render()},{once:true})}else field.value=d?d.local_novo:original;
-  });
-  card.append(label,field,state);
-  if(d){const undo=node("button","Desfazer alteracao");undo.type="button";undo.disabled=busy;undo.onclick=()=>{const next={...drafts};delete next[id];if(store(next))render()};card.append(undo)}
+  const undo=node("button","Desfazer alteracao");undo.type="button";undo.disabled=busy;undo.hidden=!d;
+  function inputFor(labelText,idField,initial){
+   const label=node("label",labelText);label.htmlFor=idField;
+   const field=node("input");field.id=idField;field.maxLength=255;field.autocomplete="off";field.autocapitalize="characters";field.value=initial;field.disabled=busy;
+   card.append(label,field);return field;
+  }
+  const f1=inputFor("Localizacao estoque","pos_"+id,d?d.local_novo:original);
+  const f2=inputFor("U localizacao","upos_"+id,d?d.u_local_novo:originalU);
+  function save(){
+   const v1=f1.value.trim(),v2=f2.value.trim(),next={...drafts};
+   if(v1===original&&v2===originalU){delete next[id]}
+   else{next[id]={cod_produto:p.cod_produto,codigo_interno:p.codigo_interno,produto:p.produto,local_anterior:original,local_novo:v1,u_local_anterior:originalU,u_local_novo:v2}}
+   if(store(next)){state.textContent=next[id]?"Salvo no celular":"Sem alteracao";card.classList.toggle("pending",!!next[id]);undo.hidden=!next[id]}
+   else{const previous=drafts[id];f1.value=previous?previous.local_novo:original;f2.value=previous?previous.u_local_novo:originalU}
+  }
+  f1.addEventListener("input",save);f2.addEventListener("input",save);
+  undo.onclick=()=>{const next={...drafts};delete next[id];if(store(next)){if(pending)render();else{f1.value=original;f2.value=originalU;state.textContent="Sem alteracao";undo.hidden=true;card.classList.remove("pending")}}};
+  card.append(state,undo);
   list.append(card);
  });
  $("pages").hidden=pending;$("page").textContent="Pagina "+page;$("previous").disabled=page<=1||busy;$("next").disabled=!more||busy;
@@ -47,8 +56,8 @@ async function start(){
  if(!invite){say("Link invalido. Solicite um link ao gestor.",true);return}
  if(!token){$("login").hidden=false;return}
  try{
-  profile=await request("/perfil");key="brastorno_posicoes_v1:"+encodeURIComponent(profile.usuario)+":"+profile.cod_empresa;
-  try{drafts=JSON.parse(localStorage.getItem(key)||"{}")||{}}catch(e){say("Cache invalido. Nao envie antes de verificar os dados.",true);return}
+  profile=await request("/perfil");if(profile.versao_posicoes!==2)throw Error("Atualize a API de posicoes para a versao 2 antes de editar.");key="brastorno_posicoes_v1:"+encodeURIComponent(profile.usuario)+":"+profile.cod_empresa;
+  try{drafts=JSON.parse(localStorage.getItem(key)||"{}")||{};Object.values(drafts).forEach(d=>{if(d.u_local_anterior===undefined)d.u_local_anterior=String(d.u_localizacao??"");if(d.u_local_novo===undefined)d.u_local_novo=d.u_local_anterior})}catch(e){say("Cache invalido. Nao envie antes de verificar os dados.",true);return}
   $("login").hidden=true;$("work").hidden=false;$("footer").hidden=false;
   $("who").textContent=pure(profile.usuario)+" | Empresa "+profile.cod_empresa;counts();await load();
  }catch(e){say(e.message,true);if(e.status===401){token=null;$("login").hidden=false}else if(e.status===403){$("login").hidden=false}}
@@ -70,13 +79,13 @@ $("previous").onclick=()=>{if(page>1&&!busy){page--;load()}};
 $("next").onclick=()=>{if(more&&!busy){page++;load()}};
 $("send").onclick=async()=>{
  if(busy)return;document.activeElement.blur();const all=Object.values(drafts);if(!all.length)return;
- if(!confirm("Enviar "+all.length+" alteracao(oes) diretamente ao CPS?"+(all.some(x=>!x.local_novo)?" Existem posicoes que serao apagadas.":"")))return;
+ if(!confirm("Enviar "+all.length+" alteracao(oes) diretamente ao CPS?"+(all.some(x=>(x.local_anterior!==x.local_novo&&!x.local_novo)||(x.u_local_anterior!==x.u_local_novo&&!x.u_local_novo))?" Existem posicoes que serao apagadas.":"")))return;
  busy=true;++serial;counts();render();$("search").disabled=true;
  let sent=0;
  try{
   for(let i=0;i<all.length;i+=200){
    const batch=all.slice(i,i+200);
-   const r=await request("/enviar","POST",{itens:batch.map(({cod_produto,local_anterior,local_novo})=>({cod_produto,local_anterior,local_novo}))});
+   const r=await request("/enviar","POST",{itens:batch.map(({cod_produto,local_anterior,local_novo,u_local_anterior,u_local_novo})=>({cod_produto,local_anterior,local_novo,u_local_anterior,u_local_novo}))});
    const next={...drafts};batch.forEach(x=>delete next[String(x.cod_produto)]);
    sent+=r.confirmados;if(!store(next))throw Error("CPS confirmou o lote, mas o cache nao foi limpo. Reenvio e seguro.");
   }
