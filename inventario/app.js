@@ -844,7 +844,7 @@ window.BRDistFiltrar=aplicarFiltroDist;
 
 /* Parametrizacoes V3.1: cinco etapas independentes */
 function paramAba(id){
- var validos=["distribuir","distribuidos","equipes","tolerancias","regras"];
+ var validos=["distribuir","distribuidos","equipes","tolerancias","regras","posicoes"];
  if(validos.indexOf(id)<0)return;
  paramAbaAtual=id;
  validos.forEach(function(k){
@@ -857,6 +857,7 @@ function paramAba(id){
  if(id==="distribuir")carregarDisponiveis();
  else if(id==="distribuidos")carregarAtribuicoes();
  else if(id==="regras"){carregarPermissaoCps();listarLinksContagem()}
+ else if(id==="posicoes"){listarLinksPosicoes()}
 }
 function previewParams(){
  var q="/brastorno/inventario/disponiveis?cod_empresa="+empresa+
@@ -1065,6 +1066,47 @@ window.BRCopiarLinkContagem=copiarLinkContagem;
 window.BRListarLinksContagem=listarLinksContagem;
 window.BRRevogarLinkContagem=revogarLinkContagem;
 
+
+var empresaLinkPosicoes=0;
+async function listarLinksPosicoes(){
+ if(!isGestor())return;
+ var emp=empresa,el=$("listaLinksPosicoes");
+ if(empresaLinkPosicoes!==emp){$("linkGeradoPosicoes").hidden=true;$("campoLinkPosicoes").value="";empresaLinkPosicoes=emp;}
+ el.textContent="Carregando links...";
+ try{
+  var d=await api("/brastorno/inventario/posicoes/links?cod_empresa="+emp);
+  if(emp!==empresa)return;
+  el.replaceChildren();
+  if(!d.links.length){el.textContent="Nenhum link criado.";return}
+  d.links.forEach(function(r){
+   var linha=document.createElement("div");linha.className="config-flex";
+   var txt=document.createElement("span");txt.textContent="Criado por "+r.criado_por+" | Valido ate "+horarioBrasiliaLink(r.expira_em,false)+" | "+(r.ativo?"Ativo":"Encerrado");
+   linha.append(txt);
+   if(r.ativo){var btn=document.createElement("button");btn.type="button";btn.className="mini botao-perigo";btn.textContent="Revogar";btn.onclick=async function(){
+    if(!confirm("Revogar este link de posicoes?"))return;
+    try{await api("/brastorno/inventario/posicoes/links/"+encodeURIComponent(r.id)+"/revogar?cod_empresa="+emp,"POST",{});if(emp===empresa)listarLinksPosicoes()}catch(e){aviso(erroMsg(e),true)}
+   };linha.append(btn)}
+   el.append(linha);
+  });
+ }catch(e){if(emp===empresa)el.textContent="API de posicoes indisponivel. Instale o modulo de posicoes no servidor. "+erroMsg(e)}
+}
+window.BRListarLinksPosicoes=listarLinksPosicoes;
+window.BRGerarLinkPosicoes=async function(){
+ if(!isGestor())return;
+ var emp=empresa,btn=$("btnGerarLinkPosicoes");btn.disabled=true;
+ try{
+  var r=await api("/brastorno/inventario/posicoes/links","POST",{cod_empresa:emp,dias:Number($("diasLinkPosicoes").value)});
+  if(emp!==empresa)return;
+  $("campoLinkPosicoes").value=new URL("./posicoes/#acesso="+encodeURIComponent(r.token),location.href).href;
+  $("linkGeradoPosicoes").hidden=false;empresaLinkPosicoes=emp;
+  aviso("Link de posicoes criado.");await listarLinksPosicoes();
+ }catch(e){aviso(erroMsg(e),true)}finally{btn.disabled=false}
+};
+window.BRCopiarLinkPosicoes=async function(){
+ var campo=$("campoLinkPosicoes");
+ if(!campo.value)return;
+ try{await navigator.clipboard.writeText(campo.value);aviso("Link copiado.")}catch(e){campo.select();aviso("Selecione e copie o link.")}
+};
 window.BRParamAba=paramAba;
 window.BRPreviewRecarregar=function(){previewPagina=1;carregarDisponiveis()};
 window.BRPreviewMarcarTodos=marcarPaginaPreview;
