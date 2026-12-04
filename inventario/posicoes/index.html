@@ -6,8 +6,8 @@
 <header><img src="../../controle_fabrica/brastorno_logo.png" alt="Brastorno"><strong>POSICOES DE ESTOQUE</strong></header>
 <main><div id="msg" role="status" aria-live="polite"></div>
 <section id="login" class="card" hidden><h1>Acesso ao inventario</h1><p>Entre com seu usuario e senha do CPS.</p><form id="loginForm"><label for="user">Usuario</label><input id="user" autocomplete="username" required autocapitalize="characters"><label for="password">Senha</label><div class="row"><input id="password" type="password" autocomplete="current-password" required><button type="button" id="eye" style="flex:0 0 90px">Mostrar</button></div><button id="enter" class="primary">Entrar</button></form></section>
-<section id="work" hidden><div id="identity"><div id="who"></div><button id="logout" type="button">Sair</button></div><h1>Atualizar posicao</h1><p><small>Edite os dois campos de localizacao separadamente. Sem contagem, atribuicao ou conferencia.</small></p>
+<section id="work" hidden><div id="identity"><div id="who"></div><button id="logout" type="button">Sair</button></div><h1>Atualizar posicao</h1><p><small>Informe a localizacao. O mesmo valor sera gravado nos dois campos do CPS.</small></p>
 <div id="toolbar"><label for="search">Codigo, nome ou localizacao</label><input type="search" id="search" placeholder="Pesquisar material..." autocomplete="off"><div class="row" style="margin-top:8px"><button id="refresh">Atualizar</button><button id="togglePending" aria-pressed="false">Pendentes (0)</button></div></div>
 <div id="results"></div><div id="pages" class="row"><button id="previous">Anterior</button><span id="page"></span><button id="next">Proxima</button></div></section></main>
 <footer id="footer" hidden><div><div id="summary">0 alteracoes pendentes</div><button class="primary" id="send" disabled>Enviar ao CPS</button></div></footer>
-<script src="./app.js?v=2"></script></body></html>
+<script src="./app.js?v=3"></script></body></html>
