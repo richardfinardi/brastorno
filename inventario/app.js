@@ -1585,7 +1585,7 @@ window.BRFiltrarMetodoReposicao=filtrarMetodoReposicao;
 window.BRAba=trocarAba;window.BREmpresa=setEmpresa;window.BRPagina=function(delta){pagina=Math.max(1,pagina+delta);carregarItens()};
 window.BRQtd=mudaQuantidade;window.BRLotes=lotes;window.BRAdicionarLote=adicionarLote;window.BRSalvarLotes=salvarLotes;
 window.BRFecharModal=function(){$("modal").hidden=true};window.BREnviar=enviarContagens;window.BRGravarConfig=gravarConfig;
-window.BRDecidir=decidir;window.BRCarregarConferencia=carregarConferencia;window.BRExportar=csvExport;window.BRLogout=logout;
+window.BRDecidir=decidir;window.BRCarregarConferencia=function(){paginaConferencia=1;carregarConferencia()};window.BRExportar=csvExport;window.BRLogout=logout;
 $("buscaContados").addEventListener("input",function(){
  clearTimeout(temporizador);
  temporizador=setTimeout(function(){contadosPagina=1;carregarContados()},300);
