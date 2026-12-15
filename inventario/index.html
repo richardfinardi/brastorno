@@ -141,7 +141,7 @@
 
 <section id="contados" class="painel" data-gestor hidden>
  <div class="subtop"><div><h2>Materiais contados</h2><p class="info-suave">Historico de contagens por material, inclusive rejeitadas e recontagens.</p></div>
-  <div class="contados-cabecalho-acoes"><button type="button" class="mini" onclick="BRCarregarContados()">Atualizar lista</button><button type="button" class="mini destaque" id="btnExportarContados" onclick="BRExportarContadosExcel()">Exportar Excel</button></div></div>
+  <div class="contados-cabecalho-acoes"><button type="button" class="mini" onclick="BRCarregarContados()">Atualizar lista</button><button type="button" class="mini destaque" id="btnExportarContados" onclick="BRExportarContadosExcel()">Exportar Excel (filtros)</button><button type="button" class="mini" id="btnExportarContadosCompleto" onclick="BRExportarContadosCompleto()">Excel geral (todos contados)</button></div></div>
  <div class="config-flex contados-filtros">
   <div class="campo campo-longo"><label>PESQUISAR MATERIAL</label><input id="buscaContados" placeholder="Codigo ou descricao" autocomplete="off"></div>
   <div class="campo"><label>ULTIMO STATUS</label><select id="statusContados" onchange="BRCarregarContados()">
@@ -215,5 +215,37 @@
  <div id="erroRecontagem" class="erro-recontagem" role="alert" hidden></div>
  <p class="info-suave">Selecione uma ou varias contagens pendentes ou aplicadas. O estoque CPS nao sera alterado ao solicitar recontagem.</p>
 </div>
-<div id="listaConferencia"></div></section>
+<div class="conferencia-ferramentas">
+ <div class="conferencia-ferramentas-topo">
+  <strong>Filtros e ordenacao das divergencias</strong>
+  <span id="resultadoFiltroConferencia" class="info-suave"></span>
+ </div>
+ <div class="conferencia-ferramentas-campos">
+  <div class="campo"><label for="opDesvioConferencia">Desvio percentual</label><select id="opDesvioConferencia" onchange="BRCarregarConferencia()">
+    <option value="todos">Todos</option><option value="maior">Maior que</option><option value="menor">Menor que</option>
+    <option value="igual">Igual a</option><option value="sem_base">Sem base (saldo CPS zero)</option>
+   </select></div>
+  <div class="campo"><label for="valorDesvioConferencia">Limite de desvio (%)</label>
+   <input id="valorDesvioConferencia" type="number" min="0" step="0.01" inputmode="decimal" value="10" aria-label="Percentual do filtro de desvio"></div>
+  <div class="campo"><label for="ordenarConferencia">Ordenar por</label><select id="ordenarConferencia" onchange="BROrdenarConferenciaSelect()">
+   <option value="data">Data</option><option value="codigo">Codigo</option><option value="material">Material</option>
+   <option value="contador">Contador</option><option value="unidade">Unidade</option>
+   <option value="saldo">Saldo CPS</option><option value="reservado">Reservado</option>
+   <option value="contado">Contado</option><option value="diferenca">Diferenca</option>
+   <option value="desvio">Desvio (%)</option><option value="impacto">Impacto custo</option><option value="status">Status</option>
+  </select></div>
+  <div class="campo"><label for="direcaoConferencia">Ordem</label><select id="direcaoConferencia" onchange="BRCarregarConferencia()">
+   <option value="desc">Decrescente</option><option value="asc">Crescente</option>
+  </select></div>
+  <button type="button" class="mini" onclick="BRLimparDesvioConferencia()">Limpar filtros</button>
+ </div>
+ <p class="info-suave">Quando o saldo do CPS e zero e a contagem e positiva, o desvio percentual nao tem base de calculo. Esses itens entram no filtro "Maior que". Clique no cabecalho para ordenar.</p>
+ <div class="conferencia-massa" id="acoesAplicarLoteCps" hidden>
+  <strong id="quantidadeAplicarConferencia">0 itens selecionados aptos</strong>
+  <button id="btnAplicarLoteCps" class="destaque" type="button" onclick="BRAplicarLoteCps()" disabled>Aplicar selecionados no CPS</button>
+ </div>
+</div>
+<div id="listaConferencia"></div>
+<div class="paginacao-conferencia" id="paginacaoConferencia"></div>
+</section>
 </main><div id="modal" hidden></div><script src="./app.js?v=37-posicoes"></script></body></html>
