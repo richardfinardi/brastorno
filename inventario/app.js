@@ -488,6 +488,11 @@ function conferirQuery(){
 async function carregarConferencia(){
  if(aba!=="conferencia")return;
  var requisicao=++serieConferencia,empresaAtual=empresa;
+ // Filtros ficam fixos dentro de "Demais contagens", sem perder os valores ao recarregar.
+ var barraFiltros=$("filtrosConferenciaDetalhes");
+ if(barraFiltros&&$("listaConferencia").contains(barraFiltros)){
+   $("listaConferencia").parentNode.insertBefore(barraFiltros,$("listaConferencia"));
+ }
  selecaoRecontagem.clear();contagensRecontagem=[];atualizarSelecaoRecontagem();
  $("listaConferencia").innerHTML="<p>Carregando contagens...</p>";
  $("paginacaoConferencia").innerHTML="";
@@ -558,7 +563,8 @@ async function carregarConferencia(){
     bloqueados.length+" item(ns)</span></div><p class='alerta-reserva'>Nao pode aplicar enquanto o saldo reservado superar a contagem.</p>"+
     tabela(bloqueados)+"</div>"+
     "<div class='segregacao-bloco'><div class='segregacao-titulo'><strong>DEMAIS CONTAGENS</strong><span>"+
-    regulares.length+" item(ns)</span></div>"+tabela(regulares)+"</div>";
+    regulares.length+" item(ns)</span></div><div id='inserirFiltrosDemais'></div>"+tabela(regulares)+"</div>";
+  if(barraFiltros&&$("inserirFiltrosDemais"))$("inserirFiltrosDemais").appendChild(barraFiltros);
   var total=d.total_filtrado==null?d.total:d.total_filtrado;
   $("resultadoFiltroConferencia").textContent=fmt(total)+" contagem(ns) no filtro"+
      (server?"":" | Filtro parcial, API V3.7 nao instalada");
@@ -1362,43 +1368,71 @@ async function exportarContadosCompleto(){
 window.BRExportarContadosCompleto=exportarContadosCompleto;
 
 
+function saldoHistoricoContado(p){
+ var r=(p.historico||[])[0]||{};
+ if(p.saldo_cps_contagem!==undefined&&p.saldo_cps_contagem!==null)return Number(p.saldo_cps_contagem);
+ return r.saldo_na_contagem==null?null:Number(r.saldo_na_contagem);
+}
+function qtdHistoricoContado(p){
+ if(p.ultima_quantidade_contada!==undefined&&p.ultima_quantidade_contada!==null)
+   return Number(p.ultima_quantidade_contada);
+ var r=(p.historico||[])[0]||{};
+ return r.contado==null?null:Number(r.contado);
+}
 async function carregarContados(){
  if(aba!=="contados")return;
  var e=empresa,request=++serieContados;
  $("listaContados").innerHTML="<div class='carregando'>Consultando contagens...</div>";
  try{
-  var q=urlContados(false);
-  var d=await api(q);
+  var q=urlContados(false),comValores=true,d;
+  try{d=await api(q.replace("/contados?","/contados/valores?"))}
+  catch(ex){
+   if(ex.http!==404)throw ex;
+   comValores=false;
+   d=await api(q);
+  }
   if(e!==empresa||request!==serieContados||aba!=="contados")return;
   contadosAtuais=d.materiais||[];
-  $("totalContadosListagem").textContent=fmt(d.total)+" material(is) com contagem registrada";
+  $("totalContadosListagem").textContent=fmt(d.total)+" material(is) com contagem registrada"+
+    (comValores?"":" | Atualize a API para exibir o custo");
   var t="<div class='tabela contados-tabela'><table><thead><tr><th>Selecionar</th><th>Codigo</th>"+
-   "<th>Material</th><th>Unid.</th><th>Ultimo contador</th><th>Ultima qtd.</th><th>Status atual</th>"+
-   "<th>Contagens</th><th>Ja aplicado no CPS?</th><th>Acoes</th></tr></thead><tbody>";
+   "<th>Material</th><th>Unid.</th><th>Contador</th><th>Saldo CPS<br>na contagem</th>"+
+   "<th>Contado</th><th>Diferenca</th><th>Desvio</th><th>Custo unit.</th>"+
+   "<th>Impacto custo</th><th>Status</th><th>Contagens</th><th>Aplicado CPS?</th><th>Acoes</th></tr></thead><tbody>";
   contadosAtuais.forEach(function(p){
    var cod=Number(p.cod_produto);
    var status=p.status_ultima_contagem||"";
    var cor=status==="APLICADA"?"status-ok":status==="REJEITADA"?"status-alerta":status==="PENDENTE"?"status-aguardando":"status-neutro";
+   var original=saldoHistoricoContado(p),qtd=qtdHistoricoContado(p);
+   var dif=(original!==null&&qtd!==null)?qtd-original:null;
+   var desvio=dif===null?"-":Math.abs(dif)<0.000001?"0%":
+     Math.abs(original)<0.000001?"Sem base":fmt(Math.abs(dif)/Math.abs(original)*100)+"%";
+   var custo=p.preco_custo_atual===null||p.preco_custo_atual===undefined?null:Number(p.preco_custo_atual);
+   var impacto=dif!==null&&custo!==null?dif*custo:null;
    t+="<tr><td><input type='checkbox' data-contado-check='"+cod+"' "+(contadosSelecionados.has(cod)?"checked":"")+
       " onchange='BRSelecionarContado("+cod+",this.checked)' aria-label='Selecionar material'></td>"+
      "<td><b>"+esc(p.codigo_interno||cod)+"</b><small>#"+cod+"</small></td>"+
      "<td>"+esc(p.produto)+"</td><td>"+esc(p.unidade||"")+"</td><td>"+esc(p.ultimo_usuario||"")+"</td>"+
-     "<td class='direita'>"+(p.ultima_quantidade_contada===null?"":fmt(p.ultima_quantidade_contada))+"</td>"+
+     "<td class='direita qtd-original'>"+(original===null?"-":fmt(original))+"</td>"+
+     "<td class='direita qtd-contada'>"+(qtd===null?"-":fmt(qtd))+"</td>"+
+     "<td class='direita "+(dif===null?"":dif<0?"negativo":"diferenca-positiva")+"'>"+(dif===null?"-":(dif>0?"+":"")+fmt(dif))+"</td>"+
+     "<td class='direita'>"+esc(desvio)+"</td>"+
+     "<td class='direita'>"+(custo===null?"-":moeda(custo))+"</td>"+
+     "<td class='direita "+(impacto!==null&&impacto<0?"negativo":"")+"'>"+(impacto===null?"-":moeda(impacto))+"</td>"+
      "<td><span class='status-chip "+cor+"'>"+esc(status.replace(/_/g," "))+"</span></td>"+
-     "<td>"+fmt(p.quantidade_contagens)+"</td>"+
+     "<td class='direita'>"+fmt(p.quantidade_contagens)+"</td>"+
      "<td>"+(p.ajuste_ja_feito_cps?"<b class='texto-cps'>SIM</b>":"Nao")+"</td>"+
      "<td><div class='botoes-contados'><button type='button' class='mini' onclick='BRHistoricoContado("+cod+")'>Historico</button>"+
- "<button type='button' class='mini botao-teste' onclick='BRDesconsiderarItem("+cod+")'>Desconsiderar teste</button></div></td></tr>";
+     "<button type='button' class='mini botao-teste' onclick='BRDesconsiderarItem("+cod+")'>Desconsiderar teste</button></div></td></tr>";
   });
-  $("listaContados").innerHTML=t+(contadosAtuais.length?"":"<tr><td colspan='10'>Nenhum material contado neste filtro.</td></tr>")+"</tbody></table></div>";
+  $("listaContados").innerHTML=t+(contadosAtuais.length?"":"<tr><td colspan='15'>Nenhum material contado neste filtro.</td></tr>")+"</tbody></table></div>";
   $("paginacaoContados").innerHTML="<span>Pagina "+contadosPagina+" | "+fmt(d.total)+" materiais</span>"+
    "<button type='button' "+(contadosPagina===1?"disabled":"")+" onclick='BRContadosPagina(-1)'>Anterior</button>"+
    "<button type='button' "+(!d.tem_mais?"disabled":"")+" onclick='BRContadosPagina(1)'>Proxima</button>";
   atualizarSelecionadosContados();
  }catch(err){
   if(request!==serieContados)return;
-  $("listaContados").innerHTML="<div class='erro-caixa'>"+esc(erroMsg(err))+
-    " | Verifique se a atualizacao V3.2 da API foi instalada.</div>";
+  $("listaContados").innerHTML="<div class='erro-caixa'>"+esc(erroMsg(err))+"</div>";
   $("paginacaoContados").innerHTML="";
  }
 }
