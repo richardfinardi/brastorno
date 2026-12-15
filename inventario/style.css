@@ -421,3 +421,21 @@ th{background:#f0f3f8;color:#596a82;font-weight:900}
 .conferencia-rodape-acoes>#resultadoFiltroConferencia{display:block;padding:5px 2px}
 @media(max-width:900px){#filtrosDesvioConferencia{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){#inserirFiltrosDemais>.filtros{padding:10px;gap:8px}#inserirFiltrosDemais>.filtros .campo.busca{flex:1 1 100%;min-width:0}#inserirFiltrosDemais>.filtros button{flex:1 1 auto}#filtrosDesvioConferencia{grid-template-columns:minmax(0,1fr)}}
+
+
+/* V4.0 - aplicacao sequencial automatica no CPS */
+#acoesAplicarLoteCps{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+#acoesAplicarLoteCps[hidden]{display:none!important}
+#acoesAplicarLoteCps strong{flex:1 1 215px;color:#142446;font-weight:850}
+#acoesAplicarLoteCps button{min-height:41px;font-size:12px}
+.progresso-aplicacao-cps{background:#f4f8ee;border:1px solid #cbdcaf;border-radius:12px;margin:13px 0;padding:15px 17px}
+.progresso-aplicacao-cps[hidden]{display:none!important}
+.progresso-aplicacao-cps-linha{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.progresso-aplicacao-cps-linha strong{font-size:13px;color:#244827}
+.progresso-aplicacao-cps-linha button{min-height:36px}
+.progresso-aplicacao-cps progress{margin:12px 0 5px;width:100%;height:18px;accent-color:#708e34;display:block;border:0}
+.progresso-aplicacao-cps p{margin:4px 0 0;font-size:12px;color:#4d665a}
+.progresso-aplicacao-cps details{margin-top:10px;font-size:12px}
+.lista-falhas-cps{max-height:230px;overflow-y:auto;background:white;border:1px solid #e4d6d9;padding:9px 12px;border-radius:8px}
+.lista-falhas-cps>div{padding:5px 0;border-bottom:1px solid #eee5e7;color:#9f3548;overflow-wrap:anywhere}
+@media(max-width:720px){#acoesAplicarLoteCps button{flex:1 1 100%}.progresso-aplicacao-cps{padding:11px}}
