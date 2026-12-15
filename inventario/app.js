@@ -770,6 +770,7 @@ async function aplicarLoteCps(){
   b.textContent="Aplicar selecionados automaticamente";
   btnParar.disabled=true;btnParar.textContent="Parar apos o lote atual";
   atualizarSelecaoRecontagem();
+  paginaConferencia=1;
   await carregarConferencia();
   atualizarProgresso();
  }
