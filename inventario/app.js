@@ -25,6 +25,8 @@ var kpiIndicador="",kpiPagina=1,serieKPI=0;
 var seriePreview=0,ultimoProgressoEmpresa=0;
 var selecaoRecontagem=new Set();
 var contagensRecontagem=[];
+var selecaoAplicarCps=new Map();
+var aplicacaoCpsEmAndamento=false,pararCpsAposLote=false,selecionandoFiltradosCps=false;
 var consultaFiltrosSerial=0;var consultaAtribSerial=0;var selecaoAtrib=new Set(),listaAtribAtual=[];
 var $=function(id){return document.getElementById(id)};
 function esc(s){return String(s===null||s===undefined?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
@@ -129,7 +131,12 @@ function restaurarFiltrosPrincipais(){
  }
 }
 function trocarAba(id){
+ if(aplicacaoCpsEmAndamento){aviso("Conclua ou pare os lotes antes de trocar de aba.",true);return}
+ if(selecionandoFiltradosCps){aviso("Conclua a selecao dos materiais antes de trocar de aba.",true);return}
  if(id==="contagem"&&isGestor())id="conferencia";
+ if(aba==="conferencia"&&id!=="conferencia"){
+   selecaoRecontagem.clear();selecaoAplicarCps.clear();
+ }
  if(id!=="contagem"&&!isGestor())return;
  if(id!=="conferencia")restaurarFiltrosPrincipais();
  aba=id;pagina=1;localStorage.setItem("br_invent_aba",id);
@@ -151,6 +158,11 @@ function trocarAba(id){
  carregarFiltros("main");
 }
 function setEmpresa(v){
+ if(aplicacaoCpsEmAndamento||selecionandoFiltradosCps){
+  $("empresa").value=String(empresa);
+  aviso("Conclua ou interrompa o processamento antes de trocar de empresa.",true);return
+ }
+ selecaoRecontagem.clear();selecaoAplicarCps.clear();
  empresa=Number(v)||1;pagina=1;rascunhos={};filtrosAtivos={};filtrosDist={};previewPagina=1;previewSelecionados.clear();
  aplicarCpsHabilitado=false;aplicarCpsConfigurado=false;aplicarCpsDisponivel=false;consultaPermissaoCps++;atualizarVisaoAplicarCps();
  localStorage.setItem("br_invent_empresa",empresa);
@@ -255,7 +267,10 @@ function limparFiltros(){
  pagina=1;recarregarAba();carregarFiltros("main");
 }
 function recarregarAba(){
- if(aba==="conferencia")carregarConferencia();
+ if(aba==="conferencia"){
+  if(aplicacaoCpsEmAndamento)return;
+  limparRecontagem();paginaConferencia=1;carregarConferencia();
+ }
  else if(aba==="contados")carregarContados();
  else if(aba==="parametrizacoes"){
   if(paramAbaAtual==="distribuir")carregarDisponiveis();
@@ -499,7 +514,7 @@ async function carregarConferencia(){
  // Mantem a barra original no lugar durante a busca, inclusive se o usuario digitar.
  var barraFiltros=$("filtros");
  $("resultadoFiltroConferencia").textContent="Atualizando contagens...";
- selecaoRecontagem.clear();contagensRecontagem=[];atualizarSelecaoRecontagem();
+ // Mantem a selecao entre paginas; filtros e empresa limpam explicitamente.
  $("paginacaoConferencia").innerHTML="";
  try{
   var d,server=true;
@@ -516,6 +531,12 @@ async function carregarConferencia(){
   conferenciaModoServidor=server;
   var todas=d.contagens||[];
   contagensRecontagem=todas;
+  // Revalidar somente materiais visiveis; pendentes de outras paginas ficam selecionados.
+  todas.forEach(function(row){
+   if(!selecaoRecontagem.has(row.id))return;
+   if(row.status==="PENDENTE"&&!row.segregado_reserva)selecaoAplicarCps.set(row.id,row);
+   else selecaoAplicarCps.delete(row.id);
+  });
   var bloqueados=todas.filter(function(r){return r.status==="PENDENTE"&&r.segregado_reserva});
   var regulares=todas.filter(function(r){return !(r.status==="PENDENTE"&&r.segregado_reserva)});
   var rotulos=[
@@ -545,7 +566,8 @@ async function carregarConferencia(){
     var estiloTol=r.dentro_tolerancia?"ok-tolerancia":"fora-tolerancia";
     out+="<tr class='"+(abaixo?"linha-bloqueada":"")+"'>"+
       "<td>"+(["PENDENTE","APLICADA"].includes(r.status)?
-      "<input type='checkbox' data-recontagem='"+esc(r.id)+"' onchange='BRMarcarRecontagem(\""+esc(r.id)+"\",this.checked)' aria-label='Selecionar contagem'>":"")+"</td>"+
+      "<input type='checkbox' data-recontagem='"+esc(r.id)+"' "+(selecaoRecontagem.has(r.id)?"checked ":"")+
+       "onchange='BRMarcarRecontagem(\""+esc(r.id)+"\",this.checked)' aria-label='Selecionar contagem'>":"")+"</td>"+
       "<td>"+esc(r.criada_em)+"</td>"+
       "<td><b>"+esc(r.codigo_interno||("#"+r.cod_produto))+"</b><small>"+esc(r.produto)+"</small></td>"+
       "<td>"+esc(r.usuario)+"</td><td>"+esc(unidadeExibida||"—")+"</td>"+
@@ -625,28 +647,37 @@ async function aplicarLoteCps(){
 window.BRAplicarLoteCps=aplicarLoteCps;
 
 function atualizarSelecaoRecontagem(){
- $("contadorRecontagem").textContent=selecaoRecontagem.size+" item(ns) selecionado(s)";
- $("btnSolicitarRecontagem").disabled=selecaoRecontagem.size===0;
- var aplicar=(contagensRecontagem||[]).filter(function(r){
-  return selecaoRecontagem.has(r.id)&&r.status==="PENDENTE"&&!r.segregado_reserva;
- });
+ $("contadorRecontagem").textContent=selecaoRecontagem.size+" item(ns) selecionado(s) para recontagem";
+ $("btnSolicitarRecontagem").disabled=aplicacaoCpsEmAndamento||selecaoRecontagem.size===0;
  $("acoesAplicarLoteCps").hidden=!aplicarCpsHabilitado;
- $("quantidadeAplicarConferencia").textContent=aplicar.length+" item(ns) selecionado(s) apto(s)";
- $("btnAplicarLoteCps").disabled=aplicar.length===0||!aplicarCpsHabilitado;
+ $("quantidadeAplicarConferencia").textContent=selecaoAplicarCps.size+" ajuste(s) pendente(s) apto(s) selecionado(s)";
+ $("btnAplicarLoteCps").disabled=aplicacaoCpsEmAndamento||selecionandoFiltradosCps||!aplicarCpsHabilitado||selecaoAplicarCps.size===0;
+ $("btnSelecionarFiltradosCps").disabled=aplicacaoCpsEmAndamento||selecionandoFiltradosCps||!aplicarCpsHabilitado;
 }
 function marcarRecontagem(id,marcado){
- if(marcado)selecaoRecontagem.add(id);
- else selecaoRecontagem.delete(id);
+ if(aplicacaoCpsEmAndamento)return;
+ var r=contagensRecontagem.find(function(x){return x.id===id});
+ if(marcado){
+   selecaoRecontagem.add(id);
+   if(r&&r.status==="PENDENTE"&&!r.segregado_reserva)selecaoAplicarCps.set(id,r);
+ }else{selecaoRecontagem.delete(id);selecaoAplicarCps.delete(id)}
  atualizarSelecaoRecontagem();
 }
 function selecionarTodasRecontagens(){
+ if(aplicacaoCpsEmAndamento)return;
  document.querySelectorAll("[data-recontagem]").forEach(function(el){
-  if(!el.checked){el.checked=true;selecaoRecontagem.add(el.getAttribute("data-recontagem"))}
+  if(el.checked)return;
+  el.checked=true;
+  var id=el.getAttribute("data-recontagem");
+  selecaoRecontagem.add(id);
+  var r=contagensRecontagem.find(function(x){return x.id===id});
+  if(r&&r.status==="PENDENTE"&&!r.segregado_reserva)selecaoAplicarCps.set(id,r);
  });
  atualizarSelecaoRecontagem();
 }
 function limparRecontagem(){
- selecaoRecontagem.clear();
+ if(aplicacaoCpsEmAndamento)return;
+ selecaoRecontagem.clear();selecaoAplicarCps.clear();
  document.querySelectorAll("[data-recontagem]").forEach(function(el){el.checked=false});
  atualizarSelecaoRecontagem();
 }
