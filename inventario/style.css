@@ -402,3 +402,22 @@ th{background:#f0f3f8;color:#596a82;font-weight:900}
 .contados-tabela .botoes-contados button{white-space:nowrap;font-size:10px;padding:6px 8px}
 .contados-tabela td:nth-child(3){min-width:205px;max-width:300px}
 .contados-tabela td:nth-child(5){min-width:115px;max-width:155px;white-space:normal}
+
+
+/* V3.9 - o mesmo filtro Pesquisar / Filtros fica em Demais contagens */
+#ancoraFiltros{display:none}
+#inserirFiltrosDemais{margin:10px 0 13px}
+#inserirFiltrosDemais>.filtros{display:flex;align-items:end;gap:11px;flex-wrap:wrap;width:100%;padding:12px 15px;margin:0;border:1px solid #dfe6ee;border-radius:12px;background:#fff;box-shadow:0 3px 12px #21345608}
+#inserirFiltrosDemais>.filtros .campo.busca{min-width:240px;flex:1 1 380px}
+#inserirFiltrosDemais>.filtros .campo.busca input{width:100%;min-width:0}
+#inserirFiltrosDemais>.filtros button{white-space:nowrap}
+#inserirFiltrosDemais #painelFiltros{width:100%;margin-top:2px}
+#filtrosDesvioConferencia{grid-column:1 / -1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:10px;align-items:end;padding:12px 0 4px;margin-top:8px;border-top:1px dashed #dae3ed}
+#filtrosDesvioConferencia[hidden]{display:none!important}
+#filtrosDesvioConferencia .campo{min-width:0}
+#filtrosDesvioConferencia input,#filtrosDesvioConferencia select{min-width:0;width:100%}
+#filtrosDesvioConferencia button{min-height:38px}
+.conferencia-rodape-acoes{margin:9px 0 14px}
+.conferencia-rodape-acoes>#resultadoFiltroConferencia{display:block;padding:5px 2px}
+@media(max-width:900px){#filtrosDesvioConferencia{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){#inserirFiltrosDemais>.filtros{padding:10px;gap:8px}#inserirFiltrosDemais>.filtros .campo.busca{flex:1 1 100%;min-width:0}#inserirFiltrosDemais>.filtros button{flex:1 1 auto}#filtrosDesvioConferencia{grid-template-columns:minmax(0,1fr)}}
