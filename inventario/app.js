@@ -122,9 +122,16 @@ async function alternarAplicarCps(){
 }
 window.BRAlternarAplicarCps=alternarAplicarCps;
 
+function restaurarFiltrosPrincipais(){
+ var filtro=$("filtros"),ancora=$("ancoraFiltros");
+ if(filtro&&ancora&&ancora.parentNode&&filtro.parentNode!==ancora.parentNode){
+  ancora.parentNode.insertBefore(filtro,ancora.nextSibling);
+ }
+}
 function trocarAba(id){
  if(id==="contagem"&&isGestor())id="conferencia";
  if(id!=="contagem"&&!isGestor())return;
+ if(id!=="conferencia")restaurarFiltrosPrincipais();
  aba=id;pagina=1;localStorage.setItem("br_invent_aba",id);
  document.querySelectorAll("[data-aba]").forEach(function(x){x.classList.toggle("ativa",x.getAttribute("data-aba")===id)});
  $("lista").hidden=(id==="parametrizacoes"||id==="conferencia"||id==="contados");
@@ -132,7 +139,8 @@ function trocarAba(id){
  $("acaoContagem").hidden=(id!=="contagem");
  ["reservados","contagem","parametrizacoes","conferencia","contados"].forEach(function(x){$(x).hidden=x!==id});
  $("tituloAba").textContent=({"reservados":"Itens reservados","contagem":"Contagem","parametrizacoes":"Parametrizacoes","conferencia":"Conferencia","contados":"Materiais contados"})[id];
- $("filtros").hidden=false; // Filtros disponiveis nas quatro abas
+ $("filtros").hidden=(id==="conferencia"); // Conf. usa barra no quadro Demais contagens
+ $("filtrosDesvioConferencia").hidden=(id!=="conferencia");
  $("blocoFiltroOrigem").hidden=false;
  $("exportarInventario").hidden=(id!=="reservados");
  aviso("");
@@ -488,13 +496,10 @@ function conferirQuery(){
 async function carregarConferencia(){
  if(aba!=="conferencia")return;
  var requisicao=++serieConferencia,empresaAtual=empresa;
- // Filtros ficam fixos dentro de "Demais contagens", sem perder os valores ao recarregar.
- var barraFiltros=$("filtrosConferenciaDetalhes");
- if(barraFiltros&&$("listaConferencia").contains(barraFiltros)){
-   $("listaConferencia").parentNode.insertBefore(barraFiltros,$("listaConferencia"));
- }
+ // Mantem a barra original no lugar durante a busca, inclusive se o usuario digitar.
+ var barraFiltros=$("filtros");
+ $("resultadoFiltroConferencia").textContent="Atualizando contagens...";
  selecaoRecontagem.clear();contagensRecontagem=[];atualizarSelecaoRecontagem();
- $("listaConferencia").innerHTML="<p>Carregando contagens...</p>";
  $("paginacaoConferencia").innerHTML="";
  try{
   var d,server=true;
@@ -559,12 +564,21 @@ async function carregarConferencia(){
    });
    return out+(rows.length?"":"<tr><td colspan='13'>Nenhuma contagem.</td></tr>")+"</tbody></table></div>";
   }
+  // Reposiciona o MESMO campo Pesquisar, botao Filtros e Limpar busca, sem duplicar.
+  var elementoFocado=barraFiltros&&barraFiltros.contains(document.activeElement)?document.activeElement:null;
+  if(barraFiltros&&$("listaConferencia").contains(barraFiltros))restaurarFiltrosPrincipais();
   $("listaConferencia").innerHTML="<div class='segregacao-bloco'><div class='segregacao-titulo'><strong>ABAIXO DA QUANTIDADE RESERVADA</strong><span class='tag-bloqueio'>"+
     bloqueados.length+" item(ns)</span></div><p class='alerta-reserva'>Nao pode aplicar enquanto o saldo reservado superar a contagem.</p>"+
     tabela(bloqueados)+"</div>"+
     "<div class='segregacao-bloco'><div class='segregacao-titulo'><strong>DEMAIS CONTAGENS</strong><span>"+
     regulares.length+" item(ns)</span></div><div id='inserirFiltrosDemais'></div>"+tabela(regulares)+"</div>";
-  if(barraFiltros&&$("inserirFiltrosDemais"))$("inserirFiltrosDemais").appendChild(barraFiltros);
+  if(barraFiltros&&$("inserirFiltrosDemais")){
+   $("inserirFiltrosDemais").appendChild(barraFiltros);
+   barraFiltros.hidden=false;
+   if(elementoFocado&&elementoFocado.isConnected){
+    try{elementoFocado.focus({preventScroll:true})}catch(ex){}
+   }
+  }
   var total=d.total_filtrado==null?d.total:d.total_filtrado;
   $("resultadoFiltroConferencia").textContent=fmt(total)+" contagem(ns) no filtro"+
      (server?"":" | Filtro parcial, API V3.7 nao instalada");
@@ -575,7 +589,8 @@ async function carregarConferencia(){
   atualizarSelecaoRecontagem();
  }catch(e){
   if(requisicao!==serieConferencia)return;
-  $("listaConferencia").innerHTML="<div class='erro-caixa'>"+esc(erroMsg(e))+"</div>";aviso(erroMsg(e),true)
+  $("resultadoFiltroConferencia").textContent="Falha ao atualizar: "+erroMsg(e);
+  aviso(erroMsg(e),true);
  }
 }
 window.BRConferenciaOrdenar=ordenarConferencia;
