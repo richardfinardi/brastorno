@@ -365,3 +365,25 @@ th{background:#f0f3f8;color:#596a82;font-weight:900}
 .equipe-sem-resultados{color:#7f8d9d;padding:14px;font-size:12px}
 @media(max-width:1000px){#usuariosGrupo.usuarios-grupo{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:750px){.equipe-duas-colunas{grid-template-columns:minmax(0,1fr)}.equipe-busca-linha>.campo{width:100%;flex-basis:100%}.equipe-filtros-acoes button{flex:1 1 160px}.equipe-caixa{max-height:none}#usuariosGrupo.usuarios-grupo{max-height:330px}.membros-selecionados{max-height:210px}}
+
+
+/* V3.7 | Conferencia: filtros de desvio, ordenacao e aplicacao em lote */
+.conferencia-ferramentas{background:#f7f9fc;border:1px solid #dee6ee;border-radius:12px;padding:13px 15px;margin:15px 0 17px}
+.conferencia-ferramentas-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:11px;color:#142446;font-size:13px}
+.conferencia-ferramentas-campos{display:grid;grid-template-columns:minmax(150px,1.1fr) minmax(140px,.8fr) minmax(190px,1.2fr) minmax(140px,.8fr) auto;gap:9px;align-items:end}
+.conferencia-ferramentas-campos .campo{min-width:0}
+.conferencia-ferramentas-campos .campo label{display:block;font-size:10px;color:#6b7d92;font-weight:850;margin-bottom:5px}
+.conferencia-ferramentas-campos input,.conferencia-ferramentas-campos select{display:block;width:100%;min-width:0;height:40px;border:1px solid #d9e3ee;border-radius:9px;padding:7px 9px;color:#142446;background:white}
+.conferencia-ferramentas-campos>.mini{height:40px;white-space:nowrap}
+.conferencia-ferramentas>.info-suave{display:block;margin:10px 0 0;font-size:11px}
+.conferencia-massa{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;border-top:1px solid #dfe7ed;margin-top:13px;padding-top:12px}
+.conferencia-massa strong{font-size:12px;color:#263957;margin-right:auto}
+.conferencia-massa button{min-height:39px}
+.ordenavel-conferencia{cursor:pointer;user-select:none;white-space:nowrap}
+.ordenavel-conferencia:hover{color:#65882c;background:#e8f0df}
+.ordenavel-conferencia:focus-visible{outline:2px solid #708e34;outline-offset:-2px}
+.paginacao-conferencia{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:11px 0}
+.paginacao-conferencia>span{color:#64758c;font-size:12px}
+.paginacao-conferencia button{min-height:36px}
+@media(max-width:950px){.conferencia-ferramentas-campos{grid-template-columns:repeat(2,minmax(0,1fr))}.conferencia-ferramentas-campos>.mini{width:100%}}
+@media(max-width:580px){.conferencia-ferramentas{padding:11px}.conferencia-ferramentas-campos{grid-template-columns:minmax(0,1fr)}.conferencia-massa{justify-content:stretch}.conferencia-massa button{width:100%}}
