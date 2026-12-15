@@ -1,4 +1,4 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inventario | Brastorno</title><meta name="robots" content="noindex,nofollow"><link rel="icon" href="../controle_fabrica/favicon.png"><link rel="stylesheet" href="./style.css?v=37-conferencia"></head><body>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inventario | Brastorno</title><meta name="robots" content="noindex,nofollow"><link rel="icon" href="../controle_fabrica/favicon.png"><link rel="stylesheet" href="./style.css?v=38-conferencia"></head><body>
 <header class="site-header"><div class="site-head"><div class="site-brand"><img class="client-brand-logo" src="../controle_fabrica/brastorno_logo.png" alt="Brastorno"><span class="brand-divider" aria-hidden="true"></span><div class="brand-copy"><strong>INVENTARIO</strong><small>Gestao de materiais e contagem</small></div><span class="brand-divider" aria-hidden="true"></span><img class="partner-brand-logo" src="../LOGO.PNG" alt="Consultoria.RF"></div><div class="site-actions"><span id="usuario" style="font-size:12px;font-weight:800"></span><a class="site-action" href="../">Menu</a><button class="site-action" onclick="BRLogout()">Sair</button></div></div></header>
 <main id="corpo"><div class="cabecalho page-hero"><div><div class="page-eyebrow">GESTAO INDUSTRIAL</div><h1 id="tituloAba">Contagem</h1><p class="page-subtitle">Deposito 1 | Materia-prima e produtos acabados</p></div><div class="campo"><label>EMPRESA</label><select id="empresa" onchange="BREmpresa(this.value)"><option value="1">Empresa 1</option><option value="2">Empresa 2</option><option value="3">Empresa 3</option><option value="4">Empresa 4</option><option value="5">Empresa 5</option><option value="6">Empresa 6</option></select></div></div>
 <div class="abas"><button data-aba="reservados" data-gestor onclick="BRAba('reservados')">Itens reservados</button><button data-aba="contagem" id="abaContagemLegada" onclick="BRAba('contagem')" hidden>Contagem</button><button data-aba="parametrizacoes" data-gestor onclick="BRAba('parametrizacoes')">Parametrizacoes</button><button data-aba="conferencia" data-gestor onclick="BRAba('conferencia')">Conferencia</button><button data-aba="contados" data-gestor onclick="BRAba('contados')">Contados</button></div>
@@ -150,7 +150,7 @@
     <option value="RECONTAGEM_SOLICITADA">Recontagem solicitada</option></select></div>
  </div>
  <div class="contados-acoes">
-  <strong id="totalContadosListagem">Carregando...</strong>
+  <strong id="totalContadosListagem">Carregando...</strong><span class="info-suave">Saldo CPS = quantidade registrada no momento da contagem.</span>
   <span id="selecionadosContados">0 selecionados</span>
   <button class="mini" type="button" onclick="BRMarcarPaginaContados()">Selecionar pagina</button>
   <button class="mini" type="button" onclick="BRDesmarcarContados()">Desmarcar</button>
@@ -215,7 +215,7 @@
  <div id="erroRecontagem" class="erro-recontagem" role="alert" hidden></div>
  <p class="info-suave">Selecione uma ou varias contagens pendentes ou aplicadas. O estoque CPS nao sera alterado ao solicitar recontagem.</p>
 </div>
-<div class="conferencia-ferramentas">
+<div id="filtrosConferenciaDetalhes" class="conferencia-ferramentas">
  <div class="conferencia-ferramentas-topo">
   <strong>Filtros e ordenacao das divergencias</strong>
   <span id="resultadoFiltroConferencia" class="info-suave"></span>
@@ -239,7 +239,7 @@
   </select></div>
   <button type="button" class="mini" onclick="BRLimparDesvioConferencia()">Limpar filtros</button>
  </div>
- <p class="info-suave">Quando o saldo do CPS e zero e a contagem e positiva, o desvio percentual nao tem base de calculo. Esses itens entram no filtro "Maior que". Clique no cabecalho para ordenar.</p>
+ <p class="info-suave">Saldo CPS zero e contagem positiva: desvio sem base percentual. Itens incluidos no filtro "Maior que".</p>
  <div class="conferencia-massa" id="acoesAplicarLoteCps" hidden>
   <strong id="quantidadeAplicarConferencia">0 itens selecionados aptos</strong>
   <button id="btnAplicarLoteCps" class="destaque" type="button" onclick="BRAplicarLoteCps()" disabled>Aplicar selecionados no CPS</button>
@@ -248,4 +248,4 @@
 <div id="listaConferencia"></div>
 <div class="paginacao-conferencia" id="paginacaoConferencia"></div>
 </section>
-</main><div id="modal" hidden></div><script src="./app.js?v=37-conferencia"></script></body></html>
+</main><div id="modal" hidden></div><script src="./app.js?v=38-conferencia"></script></body></html>
