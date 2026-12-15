@@ -755,9 +755,9 @@ async function aplicarLoteCps(){
     parouPorErro=true;break;
    }
   }
-  var parou=pararCpsAposLote;
+  var parou=pararCpsAposLote&&feitos<qtdTotal;
   cpsEmLotesStatus(parouPorErro?"PROCESSAMENTO INTERROMPIDO POR ERRO":
-     parou?"PROCESSAMENTO INTERROMPIDO A PEDIDO":"PROCESSAMENTO CONCLUIDO",
+     parou?"PROCESSAMENTO INTERROMPIDO A PEDIDO":falhas.length?"PROCESSAMENTO CONCLUIDO COM FALHAS":"PROCESSAMENTO CONCLUIDO",
      feitos,qtdTotal,aplicados,falhas.length);
   cpsExibirFalhas(falhas);
   aviso(fmt(aplicados)+" ajuste(s) aplicado(s) no CPS de "+fmt(qtdTotal)+
@@ -1795,7 +1795,12 @@ window.BRFiltrarMetodoReposicao=filtrarMetodoReposicao;
 window.BRAba=trocarAba;window.BREmpresa=setEmpresa;window.BRPagina=function(delta){pagina=Math.max(1,pagina+delta);carregarItens()};
 window.BRQtd=mudaQuantidade;window.BRLotes=lotes;window.BRAdicionarLote=adicionarLote;window.BRSalvarLotes=salvarLotes;
 window.BRFecharModal=function(){$("modal").hidden=true};window.BREnviar=enviarContagens;window.BRGravarConfig=gravarConfig;
-window.BRDecidir=decidir;window.BRCarregarConferencia=function(){paginaConferencia=1;carregarConferencia()};window.BRExportar=csvExport;window.BRLogout=logout;
+window.BRDecidir=decidir;window.BRCarregarConferencia=function(){
+ if(aplicacaoCpsEmAndamento||selecionandoFiltradosCps){
+  aviso("Conclua a operacao atual antes de alterar os filtros.",true);return
+ }
+ limparRecontagem();paginaConferencia=1;carregarConferencia()
+};window.BRExportar=csvExport;window.BRLogout=logout;
 $("buscaContados").addEventListener("input",function(){
  clearTimeout(temporizador);
  temporizador=setTimeout(function(){contadosPagina=1;carregarContados()},300);
