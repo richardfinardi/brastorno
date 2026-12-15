@@ -387,3 +387,18 @@ th{background:#f0f3f8;color:#596a82;font-weight:900}
 .paginacao-conferencia button{min-height:36px}
 @media(max-width:950px){.conferencia-ferramentas-campos{grid-template-columns:repeat(2,minmax(0,1fr))}.conferencia-ferramentas-campos>.mini{width:100%}}
 @media(max-width:580px){.conferencia-ferramentas{padding:11px}.conferencia-ferramentas-campos{grid-template-columns:minmax(0,1fr)}.conferencia-massa{justify-content:stretch}.conferencia-massa button{width:100%}}
+
+
+/* V3.8 - indicadores fisicos e financeiros dos materiais contados */
+#inserirFiltrosDemais .conferencia-ferramentas{margin:12px 0 15px}
+.contados-tabela table{min-width:1540px}
+.contados-tabela th{white-space:nowrap;line-height:1.35}
+.contados-tabela td.direita{white-space:nowrap;font-variant-numeric:tabular-nums}
+.contados-tabela .qtd-original{color:#4c5c70}
+.contados-tabela .qtd-contada{font-weight:850;color:#142446}
+.contados-tabela td.diferenca-positiva{font-weight:850;color:#547f2a}
+.contados-tabela td.negativo{font-weight:850}
+.contados-tabela .botoes-contados{display:flex;gap:5px;flex-wrap:nowrap}
+.contados-tabela .botoes-contados button{white-space:nowrap;font-size:10px;padding:6px 8px}
+.contados-tabela td:nth-child(3){min-width:205px;max-width:300px}
+.contados-tabela td:nth-child(5){min-width:115px;max-width:155px;white-space:normal}
