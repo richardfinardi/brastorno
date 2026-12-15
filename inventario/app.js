@@ -620,29 +620,159 @@ window.BROrdenarConferenciaSelect=ordenarConferenciaSelect;
 window.BRLimparDesvioConferencia=limparDesvioConferencia;
 window.BRConferenciaPagina=function(delta){paginaConferencia=Math.max(1,paginaConferencia+delta);carregarConferencia()};
 
-async function aplicarLoteCps(){
- if(!isGestor()||!aplicarCpsHabilitado){aviso("Aplicar no CPS esta bloqueado nas Regras ou no servidor.",true);return}
- if(!conferenciaModoServidor){aviso("Instale a API V3.7 para habilitar a aplicacao em lote.",true);return}
- var ids=contagensRecontagem.filter(function(r){
-  return selecaoRecontagem.has(r.id)&&r.status==="PENDENTE"&&!r.segregado_reserva;
- }).map(function(r){return r.id});
- if(!ids.length){aviso("Selecione apenas contagens pendentes e sem bloqueio de reserva.",true);return}
- if(ids.length>50){aviso("Aplique no maximo 50 itens por operacao.",true);return}
- var texto="ATENCAO: aplicar "+ids.length+" ajuste(s) REAIS no CPS (estoque e Kardex)? "+
-  "Itens com erro nao serao aplicados. Os demais poderao ser efetivados.";
- if(!confirm(texto))return;
- var confirmacao=prompt("Para confirmar os "+ids.length+" ajustes no CPS, digite: APLICAR "+ids.length,"");
- if(confirmacao!=="APLICAR "+ids.length){aviso("Aplicacao cancelada.",true);return}
- var b=$("btnAplicarLoteCps");b.disabled=true;b.textContent="Aplicando...";
+/* V4.0 - aplicacao automatica de ajustes em lotes sequenciais de ate 50.
+   Nunca repete um lote apos erro de rede: pode haver commit parcial no CPS.
+   A rotina de API valida permissao, saldo, reservas e versao em cada item. */
+function cpsEmLotesStatus(texto,processados,total,aplicados,falhas){
+ var painel=$("progressoAplicacaoCps");painel.hidden=false;
+ $("textoProgressoCps").textContent=texto;
+ $("barraProgressoCps").max=Math.max(1,total||1);
+ $("barraProgressoCps").value=Math.min(total||1,processados||0);
+ $("resumoProgressoCps").textContent=fmt(processados)+" / "+fmt(total)+" verificados | "+
+  fmt(aplicados)+" aplicados | "+fmt(falhas)+" falha(s)";
+}
+function cpsExibirFalhas(erros){
+ var p=$("detalhesFalhasCps"),caixa=$("listaFalhasCps");
+ p.hidden=!erros.length;
+ caixa.innerHTML=erros.slice(0,300).map(function(row){
+  return "<div><b>"+esc(row.id||"Lote")+"</b>: "+esc(row.erro||"Erro nao identificado")+"</div>"
+ }).join("")+(erros.length>300?"<p>Exibindo as primeiras 300 falhas.</p>":"");
+}
+function cpsPausar(){
+ if(!aplicacaoCpsEmAndamento)return;
+ pararCpsAposLote=true;
+ $("btnPararAplicacaoCps").disabled=true;
+ $("btnPararAplicacaoCps").textContent="Parada solicitada";
+ aviso("Aguarde a conclusao do lote em execucao. Os proximos lotes nao serao enviados.");
+}
+window.BRPararAplicacaoCps=cpsPausar;
+
+function consultaFiltradosCps(pagina){
+ var url=new URL(conferirQuery(),API);
+ url.searchParams.set("status","PENDENTE");
+ url.searchParams.set("pagina",String(pagina));
+ url.searchParams.set("limite","250");
+ return url.pathname+"?"+url.searchParams.toString();
+}
+async function selecionarTodosFiltradosCps(){
+ if(aplicacaoCpsEmAndamento||selecionandoFiltradosCps)return;
+ if(!isGestor()||!aplicarCpsHabilitado||!conferenciaModoServidor){
+  aviso("Aplicacao no CPS indisponivel ou API de conferencia desatualizada.",true);return
+ }
+ if($("statusConferencia").value!=="PENDENTE"){
+  aviso("Selecione o status Pendentes antes de marcar todos os materiais filtrados.",true);return
+ }
+ var empresaAntes=empresa,urlInicial=consultaFiltradosCps(1);
+ var encontrados=new Map(),totalGeral=0,pagina=1;
+ selecionandoFiltradosCps=true;atualizarSelecaoRecontagem();
+ $("btnSelecionarFiltradosCps").textContent="Consultando contagens...";
  try{
-  var res=await api("/brastorno/inventario/conferencias/aplicar-lote","POST",
-   {cod_empresa:empresa,ids:ids,confirmacao:confirmacao});
-  var falhas=res.falhas||[];
-  await carregarConferencia();atualizarProgresso();
-  aviso(res.aplicados+" ajuste(s) aplicados no CPS. "+falhas.length+" falha(s)."+
-    (falhas.length?" "+falhas.slice(0,4).map(function(x){return x.id+": "+x.erro}).join(" | "):""),falhas.length>0);
- }catch(e){aviso("Aplicacao em lote nao realizada: "+erroMsg(e),true);atualizarSelecaoRecontagem()}
- finally{b.textContent="Aplicar selecionados no CPS";b.disabled=false;atualizarSelecaoRecontagem()}
+  while(true){
+   if(empresa!==empresaAntes||consultaFiltradosCps(1)!==urlInicial){
+    throw Error("Os filtros mudaram durante a selecao. Nenhum item foi selecionado.")
+   }
+   var endereco=new URL(urlInicial,API);
+   endereco.searchParams.set("pagina",String(pagina));
+   var d=await api(endereco.pathname+"?"+endereco.searchParams.toString());
+   totalGeral=Number(d.total_filtrado==null?d.total:d.total_filtrado)||0;
+   (d.contagens||[]).forEach(function(r){
+    if(r.status==="PENDENTE"&&!r.segregado_reserva)encontrados.set(r.id,r)
+   });
+   $("quantidadeAplicarConferencia").textContent=
+     fmt(encontrados.size)+" apto(s) localizados | "+fmt(totalGeral)+" no filtro";
+   if(!d.tem_mais)break;
+   pagina++;
+   if(pagina>40)throw Error("A pesquisa excedeu 10.000 contagens. Restrinja os filtros.")
+  }
+  if(!encontrados.size){
+   aviso("Nenhuma contagem pendente apta para aplicar neste filtro.",true);return
+  }
+  // Substitui a selecao anterior para nao misturar filtros/empresas diferentes.
+  selecaoRecontagem.clear();selecaoAplicarCps.clear();
+  encontrados.forEach(function(r,id){selecaoRecontagem.add(id);selecaoAplicarCps.set(id,r)});
+  document.querySelectorAll("[data-recontagem]").forEach(function(el){
+   el.checked=selecaoRecontagem.has(el.getAttribute("data-recontagem"));
+  });
+  aviso(fmt(encontrados.size)+" contagem(ns) apta(s) selecionada(s) de "+fmt(totalGeral)+
+        ". Materiais abaixo da reserva foram excluidos. Confira e clique em Aplicar selecionados automaticamente.");
+ }catch(e){aviso("Falha ao selecionar: "+erroMsg(e),true)}
+ finally{
+  selecionandoFiltradosCps=false;
+  $("btnSelecionarFiltradosCps").textContent="Selecionar todos os pendentes filtrados";
+  atualizarSelecaoRecontagem();
+ }
+}
+window.BRSelecionarTodosFiltradosCps=selecionarTodosFiltradosCps;
+
+async function aplicarLoteCps(){
+ if(aplicacaoCpsEmAndamento||selecionandoFiltradosCps)return;
+ if(!isGestor()||!aplicarCpsHabilitado){aviso("Aplicar no CPS esta bloqueado nas Regras ou no servidor.",true);return}
+ if(!conferenciaModoServidor){aviso("Instale a API de conferencia V3.7 no servidor para a aplicacao em lotes.",true);return}
+ var ids=[...selecaoAplicarCps.keys()],qtdTotal=ids.length,bloco=50;
+ if(!qtdTotal){aviso("Selecione contagens PENDENTES e sem bloqueio de reserva.",true);return}
+ if(new Set(ids).size!==ids.length){aviso("Existem contagens duplicadas na selecao.",true);return}
+ var numeroLotes=Math.ceil(qtdTotal/bloco);
+ if(!confirm("Aplicar "+fmt(qtdTotal)+" ajustes REAIS no CPS em "+numeroLotes+
+    " lote(s) automatico(s) de ate 50 itens?\nA aplicacao pode ser parcial. Itens aprovados nao sao desfeitos quando outro falha."))return;
+ var frase="APLICAR "+qtdTotal;
+ if(prompt("Confirme os ajustes de estoque e Kardex. Digite exatamente "+frase,"")!==frase){
+  aviso("Aplicacao cancelada. Nenhum ajuste foi enviado.",true);return
+ }
+ var empresaInicio=empresa,feitos=0,aplicados=0,falhas=[],parouPorErro=false;
+ var b=$("btnAplicarLoteCps"),btnParar=$("btnPararAplicacaoCps");
+ aplicacaoCpsEmAndamento=true;pararCpsAposLote=false;
+ btnParar.disabled=false;btnParar.textContent="Parar apos o lote atual";
+ $("detalhesFalhasCps").hidden=true;$("listaFalhasCps").textContent="";
+ b.disabled=true;b.textContent="Aplicando...";
+ atualizarSelecaoRecontagem();
+ var alertaNavegacao=function(event){event.preventDefault();event.returnValue=""};
+ window.addEventListener("beforeunload",alertaNavegacao);
+ cpsEmLotesStatus("Iniciando "+numeroLotes+" lote(s)...",0,qtdTotal,0,0);
+ try{
+  for(var pos=0;pos<ids.length;pos+=bloco){
+   if(pararCpsAposLote)break;
+   if(empresa!==empresaInicio){falhas.push({id:"Empresa",erro:"Empresa foi alterada; processamento interrompido."});break}
+   var lote=ids.slice(pos,pos+bloco),atual=Math.floor(pos/bloco)+1;
+   cpsEmLotesStatus("Aplicando lote "+atual+" de "+numeroLotes+"...",feitos,qtdTotal,aplicados,falhas.length);
+   try{
+    var r=await api("/brastorno/inventario/conferencias/aplicar-lote","POST",{
+     cod_empresa:empresaInicio,ids:lote,confirmacao:"APLICAR "+lote.length
+    });
+    var retornos=r.resultados||[],falhasLote=r.falhas||[];
+    aplicados+=Number(r.aplicados||retornos.length)||0;
+    falhas.push(...falhasLote);
+    retornos.forEach(function(x){selecaoRecontagem.delete(x.id);selecaoAplicarCps.delete(x.id)});
+    feitos+=lote.length;
+    cpsEmLotesStatus("Lote "+atual+" de "+numeroLotes+" concluido.",feitos,qtdTotal,aplicados,falhas.length);
+    // Caso o servidor informe um numero aplicado sem IDs, atualizar antes de uma nova tentativa.
+    if(Number(r.aplicados||0)>retornos.length){
+     falhas.push({id:"Lote "+atual,erro:"Servidor nao identificou todos os IDs aplicados. Confira os ajustes antes de retomar."});
+     parouPorErro=true;break;
+    }
+   }catch(e){
+    // ERRO DE REDE = ESTADO INCERTO. Nunca reenviar o mesmo lote automaticamente.
+    falhas.push({id:"Lote "+atual,erro:"Situacao incerta: "+erroMsg(e)+". Verifique no CPS antes de reenviar."});
+    parouPorErro=true;break;
+   }
+  }
+  var parou=pararCpsAposLote;
+  cpsEmLotesStatus(parouPorErro?"PROCESSAMENTO INTERROMPIDO POR ERRO":
+     parou?"PROCESSAMENTO INTERROMPIDO A PEDIDO":"PROCESSAMENTO CONCLUIDO",
+     feitos,qtdTotal,aplicados,falhas.length);
+  cpsExibirFalhas(falhas);
+  aviso(fmt(aplicados)+" ajuste(s) aplicado(s) no CPS de "+fmt(qtdTotal)+
+    " selecionado(s). "+fmt(falhas.length)+" falha(s)."+
+    (feitos<qtdTotal?" "+fmt(qtdTotal-feitos)+" nao enviado(s).":"")+
+    " Confira as pendencias na tela.",falhas.length>0||feitos<qtdTotal);
+ }finally{
+  aplicacaoCpsEmAndamento=false;
+  window.removeEventListener("beforeunload",alertaNavegacao);
+  b.textContent="Aplicar selecionados automaticamente";
+  btnParar.disabled=true;btnParar.textContent="Parar apos o lote atual";
+  atualizarSelecaoRecontagem();
+  await carregarConferencia();
+  atualizarProgresso();
+ }
 }
 window.BRAplicarLoteCps=aplicarLoteCps;
 
