@@ -412,42 +412,141 @@ async function gravarConfig(){
   carregarFiltros("main");carregarFiltros("dist");aviso("Parametrizacoes salvas para empresa "+empresa+".");
  }catch(e){aviso(erroMsg(e),true)}
 }
+/* Conferencia V3.7: filtros globais de desvio, ordenacao e aplicacao em massa */
+var paginaConferencia=1,serieConferencia=0,conferenciaModoServidor=true;
+function ordenarConferencia(campo){
+ var select=$("ordenarConferencia");
+ if(select.value===campo)$("direcaoConferencia").value=$("direcaoConferencia").value==="asc"?"desc":"asc";
+ else {select.value=campo;$("direcaoConferencia").value="asc"}
+ paginaConferencia=1;carregarConferencia();
+}
+function ordenarConferenciaSelect(){paginaConferencia=1;carregarConferencia()}
+function limparDesvioConferencia(){
+ $("opDesvioConferencia").value="todos";$("valorDesvioConferencia").value="10";
+ $("ordenarConferencia").value="data";$("direcaoConferencia").value="desc";
+ paginaConferencia=1;carregarConferencia();
+}
+function pontuacaoDesvioContagem(r){
+ var i=(r.payload&&r.payload.itens||[])[0]||{};
+ var saldo=Number(i.estoque_esperado||0),contado=Number(i.qtde_inventariada||0);
+ var dif=Math.abs(contado-saldo);
+ if(dif<0.000001)return 0;
+ if(Math.abs(saldo)<0.000001)return Infinity;
+ return dif/Math.abs(saldo)*100;
+}
+function aplicarFiltroDesvioLocal(todas){
+ var operacao=$("opDesvioConferencia").value,valor=Number($("valorDesvioConferencia").value||0);
+ if(operacao==="todos")return todas;
+ return todas.filter(function(r){
+  var percent=pontuacaoDesvioContagem(r);
+  if(operacao==="sem_base")return percent===Infinity;
+  if(operacao==="maior")return percent>valor;
+  if(operacao==="menor")return percent<valor;
+  if(operacao==="igual")return Number.isFinite(percent)&&Math.abs(percent-valor)<0.000001;
+  return true;
+ });
+}
+function ordenarConferenciaLocal(rows){
+ var col=$("ordenarConferencia").value,desc=$("direcaoConferencia").value==="desc";
+ function valor(r){
+  var i=(r.payload&&r.payload.itens||[])[0]||{};
+  var saldo=Number(i.estoque_esperado||0),qtd=Number(i.qtde_inventariada||0);
+  switch(col){
+   case "codigo":return String(r.codigo_interno||r.cod_produto||"");
+   case "material":return String(r.produto||"");
+   case "contador":return String(r.usuario||"");
+   case "unidade":return String(r.unidade||"");
+   case "saldo":return saldo;
+   case "reservado":return Number(r.qtde_reservada_atual||0);
+   case "contado":return qtd;
+   case "diferenca":return qtd-saldo;
+   case "desvio":return pontuacaoDesvioContagem(r);
+   case "impacto":return (qtd-saldo)*Number(r.preco_custo||0);
+   case "status":return String(r.status||"");
+   default:return String(r.criada_em||"");
+  }
+ }
+ return rows.slice().sort(function(a,b){
+  var x=valor(a),y=valor(b),n;
+  if(typeof x==="number"&&typeof y==="number")n=x===y?0:x<y?-1:1;
+  else n=String(x).localeCompare(String(y),"pt-BR",{numeric:true,sensitivity:"base"});
+  return desc?-n:n;
+ });
+}
+function conferirQuery(){
+ var q="/brastorno/inventario/analise-conferencia?cod_empresa="+empresa+
+  "&status="+encodeURIComponent($("statusConferencia").value)+"&pagina="+paginaConferencia+
+  "&limite=250"+parametrosFiltros();
+ q+="&desvio_op="+encodeURIComponent($("opDesvioConferencia").value);
+ if($("opDesvioConferencia").value!=="todos"&&$("opDesvioConferencia").value!=="sem_base"){
+  q+="&desvio_valor="+encodeURIComponent($("valorDesvioConferencia").value||"0");
+ }
+ q+="&ordem="+encodeURIComponent($("ordenarConferencia").value)+
+  "&direcao="+encodeURIComponent($("direcaoConferencia").value);
+ return q;
+}
 async function carregarConferencia(){
+ if(aba!=="conferencia")return;
+ var requisicao=++serieConferencia,empresaAtual=empresa;
  selecaoRecontagem.clear();contagensRecontagem=[];atualizarSelecaoRecontagem();
  $("listaConferencia").innerHTML="<p>Carregando contagens...</p>";
+ $("paginacaoConferencia").innerHTML="";
  try{
-  var status=$("statusConferencia").value;
-  var d=await api("/brastorno/inventario/contagens?cod_empresa="+empresa+"&status="+status+"&pagina=1&limite=250"+parametrosFiltros());
+  var d,server=true;
+  try{d=await api(conferirQuery())}
+  catch(e){
+   if(e.http!==404)throw e;
+   server=false;
+   d=await api("/brastorno/inventario/contagens?cod_empresa="+empresaAtual+
+    "&status="+encodeURIComponent($("statusConferencia").value)+"&pagina=1&limite=250"+parametrosFiltros());
+   d.contagens=ordenarConferenciaLocal(aplicarFiltroDesvioLocal(d.contagens||[]));
+   d.total_filtrado=d.contagens.length;
+  }
+  if(requisicao!==serieConferencia||empresa!==empresaAtual||aba!=="conferencia")return;
+  conferenciaModoServidor=server;
   var todas=d.contagens||[];
   contagensRecontagem=todas;
   var bloqueados=todas.filter(function(r){return r.status==="PENDENTE"&&r.segregado_reserva});
   var regulares=todas.filter(function(r){return !(r.status==="PENDENTE"&&r.segregado_reserva)});
+  var rotulos=[
+   ["data","Data"],["codigo","Material"],["contador","Contador"],
+   ["unidade","Unid."],["saldo","Saldo CPS"],["reservado","Reservado"],
+   ["contado","Contado"],["diferenca","Diferenca"],["desvio","Desvio / tolerancia"],
+   ["impacto","Impacto custo"],["status","Status"]];
+  function titulo(codigo,texto){
+   var atual=$("ordenarConferencia").value===codigo;
+   return "<th class='ordenavel-conferencia' tabindex='0' role='button' "+
+    "onclick='BRConferenciaOrdenar(\""+codigo+"\")' "+
+    "onkeydown='if(event.key===\"Enter\"){BRConferenciaOrdenar(\""+codigo+"\")}' "+
+    "title='Ordenar pela coluna'>"+esc(texto)+(atual?($("direcaoConferencia").value==="asc"?" ▲":" ▼"):"")+"</th>";
+  }
   function tabela(rows){
-   var out="<div class='tabela'><table><thead><tr><th>Selecionar</th><th>Data</th><th>Material</th><th>Contador</th><th>Unid.</th><th>Saldo CPS</th><th>Reservado</th><th>Contado</th><th>Diferenca</th><th>Tolerancia</th><th>Impacto custo</th><th>Status</th><th>Acao</th></tr></thead><tbody>";
+   var out="<div class='tabela'><table><thead><tr><th>Selecionar</th>"+rotulos.map(function(k){return titulo(k[0],k[1])}).join("")+
+    "<th>Acao</th></tr></thead><tbody>";
    rows.forEach(function(r){
     var i=(r.payload&&r.payload.itens||[])[0]||{};
     var qtd=num(i.qtde_inventariada),saldo=num(i.estoque_esperado),dif=qtd-saldo;
     var unidadeExibida=String(r.unidade||i.unidade_contagem||i.unidade||"").trim().toUpperCase();
     var abaixo=r.status==="PENDENTE"&&r.segregado_reserva;
     var tolerancia=r.tolerancia_percentual;
-    var percentual=r.desvio_percentual;
+    var percentual=pontuacaoDesvioContagem(r);
     var tolText=(tolerancia===null||tolerancia===undefined?"Nao configurada":("±"+fmt(tolerancia)+"%"))+
-      (percentual===null||percentual===undefined?"":(" | Desvio "+fmt(percentual)+"%"));
+      (percentual===Infinity?" | Sem base (saldo CPS 0)":(" | Desvio "+fmt(percentual)+"%"));
     var estiloTol=r.dentro_tolerancia?"ok-tolerancia":"fora-tolerancia";
     out+="<tr class='"+(abaixo?"linha-bloqueada":"")+"'>"+
       "<td>"+(["PENDENTE","APLICADA"].includes(r.status)?
-      "<input type='checkbox' data-recontagem='"+esc(r.id)+"' onchange='BRMarcarRecontagem(\""+esc(r.id)+"\",this.checked)' aria-label='Selecionar para recontagem'>":"")+"</td>"+
+      "<input type='checkbox' data-recontagem='"+esc(r.id)+"' onchange='BRMarcarRecontagem(\""+esc(r.id)+"\",this.checked)' aria-label='Selecionar contagem'>":"")+"</td>"+
       "<td>"+esc(r.criada_em)+"</td>"+
       "<td><b>"+esc(r.codigo_interno||("#"+r.cod_produto))+"</b><small>"+esc(r.produto)+"</small></td>"+
-       "<td>"+esc(r.usuario)+"</td><td>"+esc(unidadeExibida||"—")+"</td>"+
+      "<td>"+esc(r.usuario)+"</td><td>"+esc(unidadeExibida||"—")+"</td>"+
       "<td class='direita'>"+fmt(saldo)+"</td><td class='direita'>"+fmt(r.qtde_reservada_atual)+"</td>"+
       "<td class='direita'>"+fmt(qtd)+"</td><td class='direita "+(dif<0?"negativo":"")+"'>"+fmt(dif)+"</td>"+
       "<td class='"+estiloTol+"'>"+esc(tolText)+"</td>"+
       "<td class='direita'>"+moeda(dif*num(r.preco_custo))+"</td>"+
       "<td>"+(abaixo?"<span class='tag-bloqueio'>ABAIXO DA RESERVA</span>":esc(r.status))+"</td>"+
       "<td>"+(r.status==="PENDENTE"?(abaixo?
-         "<span class='motivo-bloqueio'>Gravacao bloqueada. Encaminhe para outra contagem.</span>"+
-         "<button class='mini' onclick='BRRecontarItem(\""+esc(r.id)+"\")'>Solicitar recontagem</button>":
+         "<span class='motivo-bloqueio'>Bloqueado pela reserva.</span>"+
+         "<button class='mini' onclick='BRRecontarItem(\""+esc(r.id)+"\")'>Recontar</button>":
          (aplicarCpsHabilitado?"<button class='mini destaque' onclick='BRDecidir(\""+esc(r.id)+"\",true)'>Aplicar no CPS</button>":"")+
          "<button class='mini' onclick='BRDecidir(\""+esc(r.id)+"\",false)'>Rejeitar</button>"+
          "<button class='mini' onclick='BRRecontarItem(\""+esc(r.id)+"\")'>Recontar</button>"):
@@ -455,19 +554,64 @@ async function carregarConferencia(){
    });
    return out+(rows.length?"":"<tr><td colspan='13'>Nenhuma contagem.</td></tr>")+"</tbody></table></div>";
   }
-  var html="<div class='segregacao-bloco'><div class='segregacao-titulo'><strong>ABAIXO DA QUANTIDADE RESERVADA</strong><span class='tag-bloqueio'>"+bloqueados.length+" item(ns)</span></div>"+
-    "<p class='alerta-reserva'>Estes itens estao separados e nao podem ajustar o estoque enquanto a reserva real no CPS superar a contagem.</p>"+
+  $("listaConferencia").innerHTML="<div class='segregacao-bloco'><div class='segregacao-titulo'><strong>ABAIXO DA QUANTIDADE RESERVADA</strong><span class='tag-bloqueio'>"+
+    bloqueados.length+" item(ns)</span></div><p class='alerta-reserva'>Nao pode aplicar enquanto o saldo reservado superar a contagem.</p>"+
     tabela(bloqueados)+"</div>"+
-    "<div class='segregacao-bloco'><div class='segregacao-titulo'><strong>DEMAIS CONTAGENS</strong><span>"+regulares.length+" item(ns)</span></div>"+
-    tabela(regulares)+"</div>"+
-    "<p class='info-suave'>"+fmt(d.total)+" contagem(ns). Exibindo ate 250 por consulta.</p>";
-  $("listaConferencia").innerHTML=html;
+    "<div class='segregacao-bloco'><div class='segregacao-titulo'><strong>DEMAIS CONTAGENS</strong><span>"+
+    regulares.length+" item(ns)</span></div>"+tabela(regulares)+"</div>";
+  var total=d.total_filtrado==null?d.total:d.total_filtrado;
+  $("resultadoFiltroConferencia").textContent=fmt(total)+" contagem(ns) no filtro"+
+     (server?"":" | Filtro parcial, API V3.7 nao instalada");
+  $("paginacaoConferencia").innerHTML=server?"<span>Pagina "+paginaConferencia+" | "+fmt(total)+" contagem(ns)</span>"+
+    "<button type='button' "+(paginaConferencia===1?"disabled":"")+" onclick='BRConferenciaPagina(-1)'>Anterior</button>"+
+    "<button type='button' "+(!d.tem_mais?"disabled":"")+" onclick='BRConferenciaPagina(1)'>Proxima</button>":
+    "<p class='info-suave'>Para filtrar todo o inventario, instale o servidor V3.7.</p>";
   atualizarSelecaoRecontagem();
- }catch(e){$("listaConferencia").innerHTML="<div class='erro-caixa'>"+esc(erroMsg(e))+"</div>";aviso(erroMsg(e),true)}
+ }catch(e){
+  if(requisicao!==serieConferencia)return;
+  $("listaConferencia").innerHTML="<div class='erro-caixa'>"+esc(erroMsg(e))+"</div>";aviso(erroMsg(e),true)
+ }
 }
+window.BRConferenciaOrdenar=ordenarConferencia;
+window.BROrdenarConferenciaSelect=ordenarConferenciaSelect;
+window.BRLimparDesvioConferencia=limparDesvioConferencia;
+window.BRConferenciaPagina=function(delta){paginaConferencia=Math.max(1,paginaConferencia+delta);carregarConferencia()};
+
+async function aplicarLoteCps(){
+ if(!isGestor()||!aplicarCpsHabilitado){aviso("Aplicar no CPS esta bloqueado nas Regras ou no servidor.",true);return}
+ if(!conferenciaModoServidor){aviso("Instale a API V3.7 para habilitar a aplicacao em lote.",true);return}
+ var ids=contagensRecontagem.filter(function(r){
+  return selecaoRecontagem.has(r.id)&&r.status==="PENDENTE"&&!r.segregado_reserva;
+ }).map(function(r){return r.id});
+ if(!ids.length){aviso("Selecione apenas contagens pendentes e sem bloqueio de reserva.",true);return}
+ if(ids.length>50){aviso("Aplique no maximo 50 itens por operacao.",true);return}
+ var texto="ATENCAO: aplicar "+ids.length+" ajuste(s) REAIS no CPS (estoque e Kardex)? "+
+  "Itens com erro nao serao aplicados. Os demais poderao ser efetivados.";
+ if(!confirm(texto))return;
+ var confirmacao=prompt("Para confirmar os "+ids.length+" ajustes no CPS, digite: APLICAR "+ids.length,"");
+ if(confirmacao!=="APLICAR "+ids.length){aviso("Aplicacao cancelada.",true);return}
+ var b=$("btnAplicarLoteCps");b.disabled=true;b.textContent="Aplicando...";
+ try{
+  var res=await api("/brastorno/inventario/conferencias/aplicar-lote","POST",
+   {cod_empresa:empresa,ids:ids,confirmacao:confirmacao});
+  var falhas=res.falhas||[];
+  await carregarConferencia();atualizarProgresso();
+  aviso(res.aplicados+" ajuste(s) aplicados no CPS. "+falhas.length+" falha(s)."+
+    (falhas.length?" "+falhas.slice(0,4).map(function(x){return x.id+": "+x.erro}).join(" | "):""),falhas.length>0);
+ }catch(e){aviso("Aplicacao em lote nao realizada: "+erroMsg(e),true);atualizarSelecaoRecontagem()}
+ finally{b.textContent="Aplicar selecionados no CPS";b.disabled=false;atualizarSelecaoRecontagem()}
+}
+window.BRAplicarLoteCps=aplicarLoteCps;
+
 function atualizarSelecaoRecontagem(){
  $("contadorRecontagem").textContent=selecaoRecontagem.size+" item(ns) selecionado(s)";
  $("btnSolicitarRecontagem").disabled=selecaoRecontagem.size===0;
+ var aplicar=(contagensRecontagem||[]).filter(function(r){
+  return selecaoRecontagem.has(r.id)&&r.status==="PENDENTE"&&!r.segregado_reserva;
+ });
+ $("acoesAplicarLoteCps").hidden=!aplicarCpsHabilitado;
+ $("quantidadeAplicarConferencia").textContent=aplicar.length+" item(ns) selecionado(s) apto(s)";
+ $("btnAplicarLoteCps").disabled=aplicar.length===0||!aplicarCpsHabilitado;
 }
 function marcarRecontagem(id,marcado){
  if(marcado)selecaoRecontagem.add(id);
@@ -1192,6 +1336,31 @@ async function exportarContadosExcel(){
  finally{btn.disabled=false;btn.textContent=texto}
 }
 window.BRExportarContadosExcel=exportarContadosExcel;
+
+async function exportarContadosCompleto(){
+ if(!isGestor()){aviso("Acesso exclusivo do gestor.",true);return}
+ var token=localStorage.getItem("brastorno_token");
+ if(!token){location.replace("../login.html");return}
+ var btn=$("btnExportarContadosCompleto");btn.disabled=true;btn.textContent="Gerando relatorio...";
+ try{
+  var r=await fetch(API+"/brastorno/inventario/contados/exportar-geral?cod_empresa="+empresa,{
+   method:"GET",headers:{"Authorization":"Bearer "+token,
+    "Accept":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},cache:"no-store"});
+  if(!r.ok){
+   var detalhe="HTTP "+r.status;
+   try{var payload=await r.json();detalhe=typeof payload.detail==="string"?payload.detail:detalhe}catch(e){}
+   throw Error(detalhe);
+  }
+  var blob=await r.blob();if(!blob.size)throw Error("Relatorio vazio.");
+  var url=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=url;a.download="BRASTORNO_RELATORIO_GERAL_CONTAGENS_EMPRESA_"+empresa+".xlsx";
+  document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url)},2500);
+  aviso("Relatorio geral exportado: todos os materiais contados, diferenca e impacto no custo.");
+ }catch(e){aviso("Erro no relatorio geral: "+erroMsg(e),true)}
+ finally{btn.disabled=false;btn.textContent="Excel geral (todos contados)"}
+}
+window.BRExportarContadosCompleto=exportarContadosCompleto;
+
 
 async function carregarContados(){
  if(aba!=="contados")return;
