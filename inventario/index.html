@@ -174,7 +174,7 @@
   <button class="mini" type="button" onclick="BRMarcarPaginaContados()">Selecionar pagina</button>
   <button class="mini" type="button" onclick="BRDesmarcarContados()">Desmarcar</button>
  </div>
- <div class="config-flex" style="margin:8px 0"><div class="campo"><label>EXPORTACAO PARA NF</label><select id="escopoExportarNF"><option value="filtrados">Todos os materiais do filtro</option><option value="selecionados">Somente selecionados</option></select></div><button type="button" class="destaque" id="btnExportarContadosNF" onclick="BRExportarContadosNF()">Exportar para NF (100 por arquivo)</button><span class="info-suave">Ultima quantidade contada e custo unitario atual. Contagens pendentes ou aplicadas, com quantidade positiva.</span></div>
+ <div class="config-flex" style="margin:8px 0"><a class="destaque" href="./regularizacao_fiscal/" style="display:inline-block;padding:9px 14px;text-decoration:none;border-radius:8px">Regularizacao fiscal</a><span class="info-suave">Ajustes positivos e negativos ja aplicados no CPS. A exportacao pela quantidade contada foi desativada.</span></div>
  <div id="erroContados" role="alert" class="erro-contados" hidden></div>
  <div id="listaContados" class="contados-lista">Carregando contagens...</div>
  <div id="paginacaoContados" class="paginacao-disponiveis"></div>
@@ -257,4 +257,4 @@
 
 <div class="paginacao-conferencia" id="paginacaoConferencia"></div>
 </section>
-</main><div id="modal" hidden></div><script src="./app.js?v=41-exportar-nf"></script></body></html>
+</main><div id="modal" hidden></div><script src="./app.js?v=42-regularizacao-fiscal"></script></body></html>

@@ -183,7 +183,7 @@ def conferir(cur,body):
 def perfil(response: Response,usuario=Depends(obter_usuario_logado)):
     response.headers["Cache-Control"]="no-store"
     with transacao() as cur:
-        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":2}
+        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":3}
 
 @router.get("/notas")
 def notas(response: Response,cod_empresa:int=Query(ge=1,le=6),numero:int=Query(default=0,ge=0),usuario=Depends(obter_usuario_logado)):
@@ -352,36 +352,93 @@ def planilha_itens(rows):
 
 @router.post("/exportar-inventario")
 def exportar_inventario(body:ExportarInventario,usuario=Depends(obter_usuario_logado)):
-    # Exportacao nao grava no CPS. Acesso limitado aos gestores do inventario.
+    # Exportacao antiga usava quantidade contada, nao a diferenca realmente aplicada.
     with transacao() as cur:
-        cur.execute("""SELECT u_invent_gestor FROM public.csenha
-            WHERE cod_empresa=1 AND COALESCE(inativo,0)=0 AND UPPER(TRIM(nome))=UPPER(TRIM(%s))""",(str(usuario),))
+        cur.execute("SELECT u_invent_gestor FROM public.csenha WHERE cod_empresa=1 AND COALESCE(inativo,0)=0 AND UPPER(TRIM(nome))=UPPER(TRIM(%s))",(str(usuario),))
         rows=cur.fetchall()
         if len(rows)!=1 or not habilitado(rows[0][0]):
             raise HTTPException(403,"Acesso exclusivo do gestor de inventario.")
-    dados=[]; vistos=set()
-    for i,l in enumerate(body.itens,1):
-        c=l.codigo_interno.strip()
-        try:
-            if not c or c in vistos or any(ord(ch)<32 for ch in c):
-                raise ValueError("Codigo vazio, invalido ou duplicado.")
-            q=decimal(l.quantidade,Decimal("0.000001"),Decimal("999999999"),6)
-            v=decimal(l.valor_unitario,Decimal(0),Decimal("999999999"),6)
-        except ValueError as exc:
-            raise HTTPException(422,f"Linha {i} ({c}): {exc}") from exc
-        vistos.add(c);dados.append((c,q,v))
-    prefixo=f"BRASTORNO_NF_EMPRESA_{body.cod_empresa}"
-    if len(dados)<=MAX_ROWS:
-        return Response(planilha_itens(dados),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f'attachment; filename="{prefixo}_001.xlsx"',"Cache-Control":"no-store"})
-    out=BytesIO()
-    with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED) as z:
-        for i in range(0,len(dados),MAX_ROWS):
-            z.writestr(f"{prefixo}_{i//MAX_ROWS+1:03d}.xlsx",planilha_itens(dados[i:i+MAX_ROWS]))
-    return Response(out.getvalue(),media_type="application/zip",headers={"Content-Disposition":f'attachment; filename="{prefixo}_LOTES.zip"',"Cache-Control":"no-store"})
+    raise HTTPException(409,"Exportacao anterior desativada. Use Regularizacao Fiscal; a fonte dos ajustes reais precisa ser validada.")
+
+
+
+# Espelho da NF: valores gravados pelo CPS, sem recalculo de impostos.
+FISCAL_NF_COLS = NF_COLS + ",entrada,saida,natureza_op,vl_total,base_cal_icms,vl_icms,vl_icms_sub,vl_total_ipi,vpis_w13,vcofins_w14,vibs_w47,vcbs_w56,gerado_duplicata,cod_tp_movimento,nfe_cod_status,nfe_protocolo,cancelada"
+FISCAL_ITEM_COLS = "aut_,codigo,cod_produto,produto,unidade,cf_numero,cfop,qtde,vl_unitario,vl_total,icms,vl_icms,vl_ipi,vl_reais_pis,vl_reais_cofins,vibs_ub54a,vcbs_ub115,movimenta_estoque,estoque_movimentado,tipo_financeiro,tp_movimento_deposito"
+
+class BloquearEstoque(BaseModel):
+    nota: Nota
+    revisao: str = Field(min_length=64,max_length=64)
+    operacao: str
+    confirmacao: str
+    cps_fechado: bool = False
+
+def espelho_fiscal(cur, nota):
+    chave=nota.chave()
+    cur.execute("SELECT "+FISCAL_NF_COLS+" FROM public.tnota_fiscal WHERE "+KEY,chave)
+    rows=dictrows(cur)
+    if len(rows)!=1:
+        raise HTTPException(404,"NF nao localizada.")
+    nf=rows[0]
+    cur.execute("SELECT "+FISCAL_ITEM_COLS+" FROM public.tnota_fiscal_item WHERE "+ITEM_KEY+" ORDER BY aut_",chave)
+    itens=dictrows(cur)
+    cur.execute("SELECT 1 FROM public.tnota_fiscal WHERE "+KEY+" AND "+ELIGIBLE,chave)
+    elegivel=cur.fetchone() is not None
+    tipos=set()
+    for i in itens:
+        cfop=re.sub(r"[.\s]","",str(i["cfop"] or ""))
+        tipos.add("ENTRADA" if re.fullmatch(r"[123][0-9]{3}",cfop) else "SAIDA" if re.fullmatch(r"[567][0-9]{3}",cfop) else "INDEFINIDA")
+    operacao=next(iter(tipos)) if len(tipos)==1 else "INDEFINIDA"
+    nenhum_movimentado=bool(itens) and all(i["estoque_movimentado"]==0 for i in itens)
+    flags_validos=bool(itens) and all(i["movimenta_estoque"] in (0,1) for i in itens)
+    bloqueado=bool(itens) and all(i["movimenta_estoque"]==0 for i in itens) and nenhum_movimentado
+    alertas=[]
+    if not elegivel: alertas.append("NF fora da condicao de digitacao ou com sinal de processamento fiscal/financeiro.")
+    if not itens or len(itens)>MAX_ROWS: alertas.append("NF sem itens ou acima do limite de 100.")
+    if not nenhum_movimentado: alertas.append("Estoque ja movimentado ou indicador de movimentacao nao confirmado.")
+    if not flags_validos: alertas.append("Indicador de movimentacao indefinido em um ou mais itens.")
+    if operacao=="INDEFINIDA": alertas.append("CFOP ausente, invalido ou operacoes misturadas.")
+    if not bloqueado: alertas.append("Movimentacao de estoque ainda nao desabilitada em todos os itens.")
+    # Nao interpretar tipo_financeiro sem validar os codigos do CPS.
+    return {"nota":nf,"itens":itens,"operacao":operacao,"estoque_bloqueado":bloqueado,
+        "pode_desabilitar":elegivel and 0<len(itens)<=MAX_ROWS and nenhum_movimentado and flags_validos and operacao!="INDEFINIDA",
+        "alertas":alertas,"revisao":digest([nf,itens]),"financeiro_validado":False}
+
+@router.post("/espelho-fiscal")
+def consultar_espelho_fiscal(nota:Nota,usuario=Depends(obter_usuario_logado)):
+    with transacao() as cur:
+        permissao(cur,usuario)
+        return espelho_fiscal(cur,nota)
+
+@router.post("/desabilitar-estoque")
+def desabilitar_estoque(body:BloquearEstoque,usuario=Depends(obter_usuario_logado)):
+    if body.confirmacao!="REGULARIZACAO SEM ESTOQUE" or not body.cps_fechado or body.operacao not in ("ENTRADA","SAIDA"):
+        raise HTTPException(422,"Confirme que a NF e exclusiva de regularizacao, o inventario ja foi aplicado, a mascara foi gravada e a NF esta fechada no CPS.")
+    with transacao() as cur:
+        nome=permissao(cur,usuario)
+        cur.execute("LOCK TABLE public.tnota_fiscal,public.tnota_fiscal_item IN ACCESS EXCLUSIVE MODE NOWAIT")
+        antes=espelho_fiscal(cur,body.nota)
+        if antes["revisao"]!=body.revisao:
+            raise HTTPException(409,"NF alterada. Consulte o espelho novamente.")
+        if not antes["pode_desabilitar"] or antes["operacao"]!=body.operacao:
+            raise HTTPException(409,"NF nao atende as condicoes de seguranca ou CFOP nao corresponde a operacao.")
+        chave=body.nota.chave()
+        cur.execute("UPDATE public.tnota_fiscal_item SET movimenta_estoque=0 WHERE "+ITEM_KEY+" AND movimenta_estoque=1 AND estoque_movimentado=0",chave)
+        alterados=cur.rowcount
+        depois=espelho_fiscal(cur,body.nota)
+        if not depois["estoque_bloqueado"]:
+            raise HTTPException(409,"Nao foi possivel confirmar a desabilitacao de todos os itens.")
+        cur.execute("""INSERT INTO public.br_imp_nf_estoque_log
+            (cod_empresa,modelo,serie,sub_serie,numero,usuario,operacao,alterados,antes,depois)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb)""",
+            (*chave,nome,body.operacao,alterados,json.dumps(antes,default=str),json.dumps(depois,default=str)))
+        return {"alterados":alterados,"espelho":depois,"mensagem":"MOVIMENTA_ESTOQUE=0 confirmado. Financeiro e comportamento na transmissao ainda exigem validacao no CPS."}
 
 def verificar_instalacao(cur):
     cur.execute("SELECT nome,cod_empresa,inativo,u_imp_nf,u_gestor,u_invent_gestor FROM public.csenha WHERE false")
     cur.execute("SELECT "+NF_COLS+" FROM public.tnota_fiscal WHERE false AND "+ELIGIBLE)
     cur.execute("SELECT "+PROD_COLS+",inativo,cod_empresa FROM public.tproduto WHERE false")
     cur.execute("SELECT "+INSERT_COLS+",estoque_movimentado FROM public.tnota_fiscal_item WHERE false")
+    cur.execute("SELECT "+FISCAL_NF_COLS+" FROM public.tnota_fiscal WHERE false")
+    cur.execute("SELECT "+FISCAL_ITEM_COLS+" FROM public.tnota_fiscal_item WHERE false")
     cur.execute("SELECT cod_empresa,tabela,valor FROM public.tgenerat WHERE false")

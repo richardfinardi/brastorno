@@ -1,4 +1,4 @@
-# Importacao de NF - V2 piloto
+# Importacao de NF - V3 piloto
 - Usa JWT e CSENHA.U_IMP_NF ou U_GESTOR da empresa 1, conforme os outros modulos.
 - NF-e modelo 55, empresas 1 a 6. Busca notas recentes ou numero exato. Permissao global, como os outros modulos.
 - Planilha XLSX, codigo em texto, quantidade e valor unitario; ate 100 itens por NF incluindo os existentes. NCM ausente e aviso; fator de conversao diferente de 1 bloqueado (nao validado).
@@ -10,3 +10,6 @@
 - A autenticacao existente nao foi alterada. Confirmar login com usuario que tenha somente U_IMP_NF.
 
 - Inventario > Contados: exporta ultima quantidade contada e custo atual para XLSX, pendentes/aplicados positivos; se mais de 100, ZIP com varios XLSX. Sem gravacao de NF. Selecao por filtro ou materiais selecionados.
+
+- Regularizacao fiscal: espelho da NF e alteracao pontual de MOVIMENTA_ESTOQUE para 0, com auditoria, somente apos mascara gravada e confirmacao operacional. Nao modifica ESTOQUE_MOVIMENTADO, financeiro, CFOP ou impostos. Valide o comportamento do CPS na finalizacao em ambiente de teste. O espelho nao libera nem transmite a NF.
+- Exportacao antiga do inventario desativada. A previa de divergencias usa contagens aplicadas, mas nao pode gerar arquivos ate confirmar a fonte persistida dos ajustes reais (saldo imediatamente anterior, quantidade efetiva e identificador da movimentacao).
