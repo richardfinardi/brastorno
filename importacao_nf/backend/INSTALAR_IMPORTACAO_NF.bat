@@ -1,0 +1,28 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+title Instalar Importacao NF - BRASTORNO
+cd /d C:\api-dados || (echo Pasta C:\api-dados nao encontrada. & exit /b 1)
+if not exist api.py (echo api.py nao encontrado. & exit /b 1)
+if not exist conexao.py (echo conexao.py nao encontrado. & exit /b 1)
+if not exist auth.py (echo auth.py nao encontrado. & exit /b 1)
+set "BASE=https://raw.githubusercontent.com/richardfinardi/brastorno/main/importacao_nf/backend"
+set "TMPDIR=%TEMP%\brastorno_imp_nf_%RANDOM%_%RANDOM%"
+mkdir "%TMPDIR%" || exit /b 1
+echo [1/3] Baixando arquivos...
+curl.exe -fLsS "%BASE%/importacao_nf.py" -o "%TMPDIR%\importacao_nf.py" || goto :erro
+curl.exe -fLsS "%BASE%/importacao_nf_setup.sql" -o "%TMPDIR%\importacao_nf_setup.sql" || goto :erro
+curl.exe -fLsS "%BASE%/instalar_importacao_nf.py" -o "%TMPDIR%\instalar_importacao_nf.py" || goto :erro
+echo [2/3] Validando dependencia...
+python -c "import openpyxl" 2>nul
+if errorlevel 1 (
+    python -m pip install "openpyxl>=3.1,<4" || goto :erro
+)
+echo [3/3] Instalando e validando estrutura...
+python "%TMPDIR%\instalar_importacao_nf.py" "%TMPDIR%" || goto :erro
+rmdir /s /q "%TMPDIR%"
+echo Instalacao concluida. Reinicie a API pelo BAT habitual.
+exit /b 0
+:erro
+echo FALHA. Verifique a mensagem acima.
+echo Arquivos temporarios: %TMPDIR%
+exit /b 1

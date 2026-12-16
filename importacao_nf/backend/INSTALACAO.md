@@ -1,0 +1,10 @@
+# Importacao de NF - V1 piloto
+- Usa JWT e CSENHA.U_IMP_NF ou U_GESTOR da empresa 1, conforme os outros modulos.
+- NF-e modelo 55, empresas 1 a 6. Busca notas recentes ou numero exato. Permissao global, como os outros modulos.
+- Planilha XLSX, codigo em texto, quantidade e valor unitario; ate 500 linhas. NCM ausente e aviso; fator de conversao diferente de 1 bloqueado (nao validado).
+- Somente INSERT em TNOTA_FISCAL_ITEM, UPDATE TGENERAT e INSERT em BR_IMP_NF_LOG; nenhum calculo fiscal, estoque ou financeiro. Mesmo conjunto de campos do INSERT de teste da NF 14745.
+- Janela exclusiva obrigatoria: fechar a NF no CPS e interromper inclusoes de itens de NF por todos os operadores antes de gravar. Locks NOWAIT nas tres tabelas e checagem do contador, rollback integral, revisao da previa e hash do lote. O bloqueio nao protege reservas do contador anteriores a transacao. Nao liberar uso concorrente sem validar a implementacao do sequencial do CPS. O checkbox e confirmacao operacional, nao deteccao de sessoes.
+- Sem gravacao de notas com sinais de envio, cancelamento, duplicata gerada ou estoque movimentado. Os criterios foram derivados da estrutura e do teste de NF-e; validar outros estados do CPS, inclusive notas de fornecedor, antes de uso em producao.
+- Instalar no servidor Windows: baixar e rodar INSTALAR_IMPORTACAO_NF.bat em C:\api-dados. O instalador valida colunas, registra router, cria apenas tabela de log e faz backup de api.py. Reiniciar API.
+- Testar com NF de teste: permissao 0/1, planilha invalida, NCM vazio, repeticao, importacao, mascara de impostos, totais e bloqueios. Nao transmitir NF de teste.
+- A autenticacao existente nao foi alterada. Confirmar login com usuario que tenha somente U_IMP_NF.

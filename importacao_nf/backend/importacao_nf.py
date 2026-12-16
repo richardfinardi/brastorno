@@ -1,0 +1,332 @@
+"""Importacao de itens NF-e Brastorno. Nao calcula tributos nem altera cabecalho."""
+from contextlib import contextmanager
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from hashlib import sha256
+from io import BytesIO
+import json
+import logging
+import re
+import zipfile
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
+from auth import obter_usuario_logado
+from conexao import get_conn
+
+router = APIRouter(prefix="/brastorno/importacao_nf", tags=["Importacao NF"])
+MAX_ROWS = 500
+KEY = "cod_empresa=%s AND modelo=%s AND serie=%s AND sub_serie=%s AND numero=%s"
+ITEM_KEY = KEY.replace("numero=", "numero_nf=")
+ELIGIBLE = """modelo='55' AND cancelada=0
+ AND COALESCE(gerado_duplicata,0)=0
+ AND (COALESCE(cod_cliente,0)>0 OR COALESCE(cod_fornecedor,0)>0)
+ AND COALESCE(TRIM(nfe_cod_status),'')=''
+ AND COALESCE(TRIM(nfe_protocolo),'')=''
+ AND COALESCE(TRIM(nfe_recibo_lote),'')=''
+ AND COALESCE(TRIM(nfe_numero_lote),'')=''
+ AND COALESCE(TRIM(nfe_dt_autorizacao),'')=''
+ AND COALESCE(TRIM(nfe_chave_formatada),'')=''
+ AND COALESCE(TRIM(chv_nfe),'')=''
+ AND COALESCE(OCTET_LENGTH(nfe_arquivo_xml),0)=0
+ AND COALESCE(OCTET_LENGTH(arquivo_tx2_nfe),0)=0"""
+NF_COLS = "cod_empresa,modelo,serie,sub_serie,numero,dt_emissao,razao_social,cliente,cod_cliente,cod_fornecedor,cfop,vl_total_nf"
+PROD_COLS = "codigo,codigo_interno,nome,unidade,cod_classificacao_fiscal,classificacao_fiscal,tipo_controle,cod_deposito_padrao,fator_unid_conversao,cean_i03"
+INSERT_COLS = """cod_empresa,modelo,serie,sub_serie,numero_nf,aut_,codigo,cod_produto,produto,
+ classificacao_fiscal,cf_numero,unidade,qtde,vl_unitario,vl_total,tipo_controle,cod_deposito,
+ fator_unid_conversao,unid_comercial,qtde_comercial,vl_unitario_comercial,utrib_i13,qtrib_i14,
+ vuntrib_i14a,cean_i03,imprimir,movimenta_estoque,estoque_movimentado,estoque_terceiro"""
+HEADERS = ("CODIGO_INTERNO","QUANTIDADE","VALOR_UNITARIO")
+
+@contextmanager
+def transacao():
+    conn = get_conn()
+    try:
+        if getattr(conn,"autocommit",False):
+            conn.autocommit=False
+        cur = conn.cursor()
+        try:
+            cur.execute("SET LOCAL lock_timeout='3s'")
+            cur.execute("SET LOCAL statement_timeout='30s'")
+            yield cur
+            conn.commit()
+        except HTTPException:
+            conn.rollback()
+            raise
+        except Exception as exc:
+            conn.rollback()
+            if getattr(exc,"pgcode",None) in ("55P03","40P01","40001","57014"):
+                raise HTTPException(409,"Banco ocupado. Nenhum item deste lote foi gravado. Consulte novamente.") from exc
+            logging.exception("Falha importacao NF")
+            raise HTTPException(500,"Falha no banco. Nenhum item deste lote foi gravado. Consulte o log da API.") from exc
+        finally:
+            cur.close()
+    finally:
+        conn.close()
+
+def habilitado(v):
+    return str(v or "").strip().upper() in ("1","TRUE","T","S","SIM","Y","YES")
+
+def permissao(cur, usuario):
+    cur.execute("""SELECT nome,u_imp_nf,u_gestor FROM public.csenha
+        WHERE cod_empresa=1 AND COALESCE(inativo,0)=0 AND UPPER(TRIM(nome))=UPPER(TRIM(%s))""",(str(usuario),))
+    rows=cur.fetchall()
+    if len(rows)!=1 or not any(habilitado(x) for x in rows[0][1:]):
+        raise HTTPException(403,"Usuario sem permissao U_IMP_NF.")
+    return str(rows[0][0])
+
+def dictrows(cur):
+    names=[d[0] for d in cur.description]
+    return [dict(zip(names,r)) for r in cur.fetchall()]
+
+class Nota(BaseModel):
+    cod_empresa: int = Field(ge=1,le=6)
+    modelo: str = Field(default="55",min_length=1,max_length=3)
+    serie: str = Field(min_length=1,max_length=5)
+    sub_serie: str = Field(max_length=5)
+    numero: int = Field(gt=0,le=2147483647)
+
+    def chave(self):
+        if self.modelo!="55":
+            raise HTTPException(422,"Somente modelo 55 nesta versao.")
+        return (self.cod_empresa,self.modelo,self.serie,self.sub_serie,self.numero)
+
+class Linha(BaseModel):
+    codigo_interno: str = Field(min_length=1,max_length=60)
+    quantidade: str = Field(min_length=1,max_length=40)
+    valor_unitario: str = Field(min_length=1,max_length=40)
+
+class Lote(BaseModel):
+    nota: Nota
+    itens: list[Linha] = Field(min_length=1,max_length=MAX_ROWS)
+
+class Gravar(Lote):
+    revisao: str = Field(min_length=64,max_length=64)
+    cps_fechado: bool = False
+
+def decimal(v, minimo, maximo, casas):
+    s=str(v).strip()
+    if "," in s:
+        if "." in s:
+            raise ValueError("Use decimal sem separador de milhar.")
+        s=s.replace(",",".")
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?",s):
+        raise ValueError("Numero invalido.")
+    try:
+        d=Decimal(s)
+        if d<minimo or d>maximo or d!=d.quantize(Decimal(1).scaleb(-casas)):
+            raise ValueError("Valor fora do limite ou casas decimais excedidas.")
+        return d
+    except InvalidOperation as exc:
+        raise ValueError("Numero invalido.") from exc
+
+def norm(d):
+    return format(d.normalize(),"f") if d else "0"
+
+def digest(obj):
+    return sha256(json.dumps(obj,ensure_ascii=True,sort_keys=True,default=str,separators=(",",":")).encode()).hexdigest()
+
+def nota_aberta(cur,nota):
+    cur.execute("SELECT "+NF_COLS+" FROM public.tnota_fiscal WHERE "+KEY+" AND "+ELIGIBLE,nota.chave())
+    rows=dictrows(cur)
+    if len(rows)!=1:
+        raise HTTPException(409,"NF nao localizada ou indisponivel para importacao.")
+    cur.execute("SELECT aut_,codigo,produto,qtde,vl_unitario,vl_total,estoque_movimentado FROM public.tnota_fiscal_item WHERE "+ITEM_KEY+" ORDER BY aut_",nota.chave())
+    itens=dictrows(cur)
+    if any(str(i["estoque_movimentado"] or 0)!="0" for i in itens):
+        raise HTTPException(409,"NF ja possui item com estoque movimentado.")
+    return rows[0],itens
+
+def conferir(cur,body):
+    nf,existentes=nota_aberta(cur,body.nota)
+    validos=[]; saida=[]; total=Decimal(0); lookup={}
+    for idx,l in enumerate(body.itens,1):
+        c=l.codigo_interno.strip()
+        row={"linha":idx,"codigo_interno":c,"quantidade":l.quantidade,"valor_unitario":l.valor_unitario}
+        try:
+            if not c or any(ord(ch)<32 for ch in c):
+                raise ValueError("Codigo invalido.")
+            q=decimal(l.quantidade,Decimal("0.000001"),Decimal("999999999"),6)
+            v=decimal(l.valor_unitario,Decimal(0),Decimal("999999999"),6)
+            if c not in lookup:
+                cur.execute("SELECT "+PROD_COLS+" FROM public.tproduto WHERE cod_empresa=%s AND codigo_interno=%s AND COALESCE(inativo,0)=0",(body.nota.cod_empresa,c))
+                lookup[c]=dictrows(cur)
+            pp=lookup[c]
+            if len(pp)!=1:
+                raise ValueError("Produto inexistente, inativo ou codigo ambiguo.")
+            p=pp[0]
+            if not p["nome"] or not p["unidade"]:
+                raise ValueError("Cadastro sem descricao ou unidade.")
+            if p["fator_unid_conversao"]!=1:
+                raise ValueError("Fator de conversao diferente de 1. Inclua pelo CPS.")
+            ncm=str(p["classificacao_fiscal"] or "").strip()
+            cf=str(p["cod_classificacao_fiscal"] or "").strip()
+            if ncm and (not re.fullmatch(r"[0-9]{8}",ncm) or not cf):
+                raise ValueError("Classificacao fiscal inconsistente no cadastro.")
+            t=(q*v).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
+            total+=t
+            row.update(quantidade=norm(q),valor_unitario=norm(v),produto=p["nome"],unidade=p["unidade"],ncm=ncm,total=format(t,"f"),aviso="" if ncm else "Sem NCM no cadastro",erro="")
+            validos.append((p,q,v,t))
+        except ValueError as exc:
+            row["erro"]=str(exc)
+        saida.append(row)
+    ok=len(validos)==len(body.itens)
+    # Inclui cadastro e estado atual para detectar alteracoes entre previa e envio.
+    revisao=digest([nf,existentes,[(p,norm(q),norm(v)) for p,q,v,t in validos]]) if ok else ""
+    return {"nota":nf,"existentes":existentes,"itens":saida,"validos":len(validos),"total":format(total,"f"),"revisao":revisao},validos
+
+@router.get("/perfil")
+def perfil(response: Response,usuario=Depends(obter_usuario_logado)):
+    response.headers["Cache-Control"]="no-store"
+    with transacao() as cur:
+        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":1}
+
+@router.get("/notas")
+def notas(response: Response,cod_empresa:int=Query(ge=1,le=6),numero:int=Query(default=0,ge=0),usuario=Depends(obter_usuario_logado)):
+    response.headers["Cache-Control"]="no-store"
+    with transacao() as cur:
+        permissao(cur,usuario)
+        cur.execute("SELECT "+NF_COLS+" FROM public.tnota_fiscal WHERE cod_empresa=%s AND "+ELIGIBLE+" AND (%s=0 OR numero=%s) ORDER BY dt_emissao DESC NULLS LAST,numero DESC LIMIT 100",(cod_empresa,numero,numero))
+        return {"notas":dictrows(cur)}
+
+@router.post("/detalhe")
+def detalhe(nota:Nota,usuario=Depends(obter_usuario_logado)):
+    with transacao() as cur:
+        permissao(cur,usuario)
+        nf,itens=nota_aberta(cur,nota)
+        return {"nota":nf,"existentes":itens}
+
+@router.get("/modelo")
+def modelo(usuario=Depends(obter_usuario_logado)):
+    with transacao() as cur:
+        permissao(cur,usuario)
+    wb=Workbook()
+    ws=wb.active; ws.title="Itens"
+    ws.append(HEADERS)
+    for c in ws[1]:
+        c.font=Font(bold=True,color="FFFFFF")
+        c.fill=PatternFill("solid",fgColor="142446")
+    for col,w in zip("ABC",(32,20,24)):
+        ws.column_dimensions[col].width=w
+    for n in range(2,MAX_ROWS+2):
+        ws.cell(n,1).number_format="@"
+        ws.cell(n,2).number_format="0.######"
+        ws.cell(n,3).number_format="0.00####"
+    ws.freeze_panes="A2"
+    stream=BytesIO();wb.save(stream)
+    return Response(stream.getvalue(),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":'attachment; filename="modelo_importacao_nf.xlsx"',"Cache-Control":"no-store"})
+
+def ler_excel(data):
+    wb=None
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as z:
+            if len(z.infolist())>200 or sum(x.file_size for x in z.infolist())>20_000_000:
+                raise ValueError("Planilha muito grande.")
+        wb=load_workbook(BytesIO(data),read_only=True,data_only=False,keep_links=False)
+        ws=wb["Itens"] if "Itens" in wb.sheetnames else wb.active
+        if (ws.max_row or 0)>10001 or (ws.max_column or 0)>100:
+            raise ValueError("Planilha fora dos limites.")
+        rows=ws.iter_rows(min_col=1,max_col=3)
+        header=next(rows,None)
+        if not header or tuple(str(c.value or "").strip().upper() for c in header)!=HEADERS:
+            raise ValueError("Cabecalho esperado: CODIGO_INTERNO, QUANTIDADE, VALOR_UNITARIO.")
+        itens=[]
+        for n,r in enumerate(rows,2):
+            vals=[c.value for c in r]
+            if all(v is None or v=="" for v in vals):
+                continue
+            if any(c.data_type=="f" for c in r):
+                raise ValueError("Linha %s: formulas nao permitidas. Cole os valores."%n)
+            if not isinstance(vals[0],str):
+                raise ValueError("Linha %s: codigo interno deve estar em formato texto."%n)
+            if any(v is None or v=="" for v in vals):
+                raise ValueError("Linha %s: preencha as tres colunas."%n)
+            itens.append({"codigo_interno":vals[0],"quantidade":str(vals[1]),"valor_unitario":str(vals[2])})
+            if len(itens)>MAX_ROWS:
+                raise ValueError("Maximo de 500 itens por importacao.")
+        if not itens:
+            raise ValueError("Planilha sem itens.")
+        return {"itens":itens}
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(422,"Arquivo XLSX invalido.") from exc
+    finally:
+        if wb: wb.close()
+
+def autorizar(usuario):
+    with transacao() as cur:
+        permissao(cur,usuario)
+
+@router.post("/excel")
+async def excel(request:Request,usuario=Depends(obter_usuario_logado)):
+    await run_in_threadpool(autorizar,usuario)
+    data=bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data)>2_000_000:
+            raise HTTPException(413,"Limite de 2 MB.")
+    return await run_in_threadpool(ler_excel,bytes(data))
+
+@router.post("/validar")
+def validar(body:Lote,usuario=Depends(obter_usuario_logado)):
+    with transacao() as cur:
+        permissao(cur,usuario)
+        previa,_=conferir(cur,body)
+        return previa
+
+@router.post("/gravar")
+def gravar(body:Gravar,usuario=Depends(obter_usuario_logado)):
+    if not body.cps_fechado:
+        raise HTTPException(422,"Confirme a janela exclusiva de inclusao de NF no CPS.")
+    with transacao() as cur:
+        nome=permissao(cur,usuario)
+        # Sem esperar por transacoes do ERP. Bloqueia inclusive leituras novas do contador
+        # durante o lote. Nao protege numeros previamente reservados no cliente CPS.
+        cur.execute("LOCK TABLE public.tgenerat,public.tnota_fiscal,public.tnota_fiscal_item IN ACCESS EXCLUSIVE MODE NOWAIT")
+        previa,validos=conferir(cur,body)
+        if not previa["revisao"] or previa["revisao"]!=body.revisao:
+            raise HTTPException(409,"Nota, itens ou cadastro alterados. Valide novamente.")
+        chave=body.nota.chave()
+        fingerprint=digest([chave,sorted((p["codigo"],norm(q),norm(v)) for p,q,v,t in validos)])
+        cur.execute("SELECT 1 FROM public.br_imp_nf_log WHERE lote_hash=%s",(fingerprint,))
+        if cur.fetchone():
+            raise HTTPException(409,"Lote identico ja importado nesta nota. Consulte o historico.")
+        cur.execute("SELECT valor FROM public.tgenerat WHERE cod_empresa=%s AND tabela='TNOTA_FISCAL_ITEM' FOR UPDATE",(chave[0],))
+        contador=cur.fetchall()
+        cur.execute("SELECT COALESCE(MAX(aut_),0) FROM public.tnota_fiscal_item WHERE cod_empresa=%s",(chave[0],))
+        maior=cur.fetchone()[0]
+        if len(contador)!=1 or contador[0][0] is None or contador[0][0]<maior:
+            raise HTTPException(409,"TGENERAT inconsistente. Nenhuma gravacao efetuada.")
+        inicio=contador[0][0]+1
+        fim=inicio+len(validos)-1
+        if fim>2147483647:
+            raise HTTPException(409,"Limite do sequencial atingido.")
+        cur.execute("UPDATE public.tgenerat SET valor=%s WHERE cod_empresa=%s AND tabela='TNOTA_FISCAL_ITEM'",(fim,chave[0]))
+        if cur.rowcount!=1:
+            raise HTTPException(409,"Falha no sequencial.")
+        sql="INSERT INTO public.tnota_fiscal_item ("+INSERT_COLS+") VALUES ("+",".join(["%s"]*29)+")"
+        for aut,(p,q,v,t) in enumerate(validos,inicio):
+            u=p["unidade"]
+            cur.execute(sql,(*chave,aut,p["codigo_interno"],p["codigo"],p["nome"],p["cod_classificacao_fiscal"],p["classificacao_fiscal"],u,q,v,t,p["tipo_controle"],p["cod_deposito_padrao"],p["fator_unid_conversao"],u,q,v,u,q,v,str(p["cean_i03"] or "").strip() or "SEM GTIN",1,0,0,0))
+        cur.execute("""INSERT INTO public.br_imp_nf_log
+           (lote_hash,cod_empresa,modelo,serie,sub_serie,numero,usuario,qtde_itens,valor_total,aut_inicio,aut_fim,itens)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)""",
+           (fingerprint,*chave,nome,len(validos),Decimal(previa["total"]),inicio,fim,json.dumps(previa["itens"],ensure_ascii=True)))
+    return {"gravados":len(validos),"aut_inicio":inicio,"aut_fim":fim,"total":previa["total"],"mensagem":"Itens gravados. Abra a NF no CPS, aplique a mascara de impostos e grave."}
+
+@router.post("/historico")
+def historico(nota:Nota,usuario=Depends(obter_usuario_logado)):
+    with transacao() as cur:
+        permissao(cur,usuario)
+        cur.execute("""SELECT criado_em,usuario,qtde_itens,valor_total,aut_inicio,aut_fim FROM public.br_imp_nf_log WHERE """+KEY+" ORDER BY criado_em DESC LIMIT 100",nota.chave())
+        return {"historico":dictrows(cur)}
+
+def verificar_instalacao(cur):
+    cur.execute("SELECT nome,cod_empresa,inativo,u_imp_nf,u_gestor FROM public.csenha WHERE false")
+    cur.execute("SELECT "+NF_COLS+" FROM public.tnota_fiscal WHERE false AND "+ELIGIBLE)
+    cur.execute("SELECT "+PROD_COLS+",inativo,cod_empresa FROM public.tproduto WHERE false")
+    cur.execute("SELECT "+INSERT_COLS+",estoque_movimentado FROM public.tnota_fiscal_item WHERE false")
+    cur.execute("SELECT cod_empresa,tabela,valor FROM public.tgenerat WHERE false")

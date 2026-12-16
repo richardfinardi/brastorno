@@ -34,13 +34,16 @@ body{margin:0;background:#f4f6fa;color:#1d2a40;font:14px/1.48 Inter,ui-sans-seri
 (function(){"use strict";var t=localStorage.getItem("brastorno_token");if(!t){location.href="./login.html";return;}
 document.getElementById("sair").onclick=function(){localStorage.removeItem("brastorno_token");localStorage.removeItem("brastorno_usuario_nome");location.href="./login.html"};
 function e(v){return String(v||"").replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
-fetch("https://brastorno.consultoriarf.net/brastorno/menu/perfil",{headers:{Authorization:"Bearer "+t},cache:"no-store"})
-.then(function(r){if(r.status===401){location.href="./login.html";throw Error("Sessao expirada.")}return r.json().then(function(v){if(!r.ok)throw Error(v.detail||"HTTP "+r.status);return v})})
-.then(function(p){
+function perfil(url){return fetch("https://brastorno.consultoriarf.net"+url,{headers:{Authorization:"Bearer "+t},cache:"no-store"}).then(function(r){if(r.status===401){location.href="./login.html";throw Error("Sessao expirada.")}if(r.status===403||r.status===404)return {};return r.json().then(function(v){if(!r.ok)throw Error(v.detail||"HTTP "+r.status);return v})})}
+Promise.allSettled([perfil("/brastorno/menu/perfil"),perfil("/brastorno/importacao_nf/perfil")]).then(function(results){
+ var old=results[0], nf=results[1]; if(old.status==="rejected"&&nf.status==="rejected")throw old.reason;
+ var p=Object.assign({},old.status==="fulfilled"?old.value:{},nf.status==="fulfilled"?nf.value:{});
+
  document.getElementById("usu").textContent=p.usuario||"";
  var c=[];
  if(p.controle_fabrica)c.push('<a class="cartao" href="./controle_fabrica/"><span class="icone">F</span><h2>Controle de Fabrica</h2><p>Gestao de ordens de servico, status e Kanban.</p></a>');
  if(p.inventario)c.push('<a class="cartao" href="./inventario/"><span class="icone">I</span><h2>Inventario</h2><p>Contagem fisica, reservas, conferencias e ajustes de estoque.</p></a>');
+ if(p.importacao_nf)c.push('<a class="cartao" href="./importacao_nf/"><span class="icone">NF</span><h2>Importacao de NF</h2><p>Importacao de itens por Excel em notas fiscais em digitacao.</p></a>');
  document.getElementById("cards").className="cards";
  document.getElementById("cards").innerHTML=c.join("")||'<p>Nenhum modulo autorizado.</p>';
 }).catch(function(err){document.getElementById("cards").innerHTML='<div class="erro">'+e(err.message)+'</div>'});
