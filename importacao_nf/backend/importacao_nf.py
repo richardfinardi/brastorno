@@ -143,6 +143,15 @@ def conferir(cur,body):
     nf,existentes=nota_aberta(cur,body.nota)
     if len(existentes)+len(body.itens)>MAX_ROWS:
         raise HTTPException(422, f'Limite de 100 itens por NF. Ja existem {len(existentes)}; restam {max(0,MAX_ROWS-len(existentes))} vagas.')
+    cur.execute("SELECT id FROM public.br_inv_nf_lote WHERE "+KEY,body.nota.chave())
+    vinculo=cur.fetchone()
+    if vinculo:
+        l,rows=lote_fiscal(cur,vinculo[0])
+        try:
+            esperado=Counter((r["codigo"],Decimal(r["quantidade"]),Decimal(r["custo"])) for r in rows)
+            informado=Counter((r.codigo_interno.strip(),decimal(r.quantidade,Decimal(".000001"),Decimal("999999999"),6),decimal(r.valor_unitario,Decimal(0),Decimal("999999999"),6)) for r in body.itens)
+        except ValueError as ex:raise HTTPException(422,str(ex))
+        if existentes or esperado!=informado:raise HTTPException(409,"Importacao deve corresponder integralmente ao lote fiscal vinculado, em NF vazia.")
     validos=[]; saida=[]; total=Decimal(0); lookup={}
     for idx,l in enumerate(body.itens,1):
         c=l.codigo_interno.strip()
@@ -183,7 +192,7 @@ def conferir(cur,body):
 def perfil(response: Response,usuario=Depends(obter_usuario_logado)):
     response.headers["Cache-Control"]="no-store"
     with transacao() as cur:
-        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":3}
+        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":4}
 
 @router.get("/notas")
 def notas(response: Response,cod_empresa:int=Query(ge=1,le=6),numero:int=Query(default=0,ge=0),usuario=Depends(obter_usuario_logado)):
@@ -418,6 +427,11 @@ def desabilitar_estoque(body:BloquearEstoque,usuario=Depends(obter_usuario_logad
         nome=permissao(cur,usuario)
         cur.execute("LOCK TABLE public.tnota_fiscal,public.tnota_fiscal_item IN ACCESS EXCLUSIVE MODE NOWAIT")
         antes=espelho_fiscal(cur,body.nota)
+        cur.execute("SELECT id FROM public.br_inv_nf_lote WHERE "+KEY,body.nota.chave())
+        vinculo=cur.fetchone()
+        if not vinculo:raise HTTPException(409,"Vincule a NF a um lote fiscal antes de desabilitar estoque.")
+        l,itens=lote_fiscal(cur,vinculo[0])
+        if l["operacao"]!=body.operacao or not comparar_lote(cur,l,itens)["itens_conferem"]:raise HTTPException(409,"NF diverge do lote fiscal.")
         if antes["revisao"]!=body.revisao:
             raise HTTPException(409,"NF alterada. Consulte o espelho novamente.")
         if not antes["pode_desabilitar"] or antes["operacao"]!=body.operacao:
@@ -434,6 +448,209 @@ def desabilitar_estoque(body:BloquearEstoque,usuario=Depends(obter_usuario_logad
             (*chave,nome,body.operacao,alterados,json.dumps(antes,default=str),json.dumps(depois,default=str)))
         return {"alterados":alterados,"espelho":depois,"mensagem":"MOVIMENTA_ESTOQUE=0 confirmado. Financeiro e comportamento na transmissao ainda exigem validacao no CPS."}
 
+
+# Regularizacao fiscal baseada no resultado persistido da execucao, nao no saldo atual.
+from datetime import date
+from pathlib import Path
+from uuid import uuid4
+import sqlite3
+from collections import defaultdict, Counter
+
+class RecorteFiscal(BaseModel):
+    cod_empresa: int = Field(ge=1,le=6)
+    inicio: date
+    fim: date
+
+class GerarFiscal(RecorteFiscal):
+    revisao: str = Field(min_length=64,max_length=64)
+    confirmacao: str
+
+class VincularFiscal(BaseModel):
+    nota: Nota
+    confirmacao: str
+
+def acesso_fiscal(cur,usuario):
+    nome=permissao(cur,usuario)
+    cur.execute("SELECT u_invent_gestor,u_gestor FROM public.csenha WHERE cod_empresa=1 AND COALESCE(inativo,0)=0 AND UPPER(TRIM(nome))=UPPER(TRIM(%s))",(nome,))
+    rows=cur.fetchall()
+    if len(rows)!=1 or not any(habilitado(v) for v in rows[0]):
+        raise HTTPException(403,"Necessaria tambem permissao de gestor de inventario.")
+    return nome
+
+def d6(v):
+    d=Decimal(str(v))
+    if not d.is_finite():raise ValueError("Valor nao finito.")
+    q=d.quantize(Decimal(".000001"),rounding=ROUND_HALF_UP)
+    if abs(q-d)>Decimal(".000000001"):raise ValueError("Precisao superior a seis casas.")
+    return q
+
+def web_ajustes(e):
+    path=Path(__file__).resolve().parent/"inventario_web_brastorno.sqlite3"
+    if not path.is_file():raise HTTPException(503,"SQLite do inventario nao encontrado.")
+    con=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=5)
+    con.row_factory=sqlite3.Row
+    try:
+        con.execute("BEGIN")
+        descartados={r[0] for r in con.execute("SELECT contagem_id FROM historico_testes_desconsiderados WHERE cod_empresa=?",(e,))}
+        mapa=defaultdict(list)
+        for r in con.execute("SELECT id,cod_deposito,cod_produto,payload,resultado,desconsiderada_teste FROM contagens WHERE cod_empresa=?",(e,)):
+            try:
+                payload=json.loads(r["payload"]);res=json.loads(r["resultado"] or "{}")
+                ref=payload.get("referencia")
+                if ref:mapa[ref].append((dict(r),res,r["id"] in descartados or bool(r["desconsiderada_teste"])))
+            except (ValueError,TypeError,AttributeError):continue
+        return mapa
+    finally:con.close()
+
+def previa_regularizacao(cur,body):
+    e=body.cod_empresa
+    if body.inicio>body.fim or (body.fim-body.inicio).days>366:raise HTTPException(422,"Periodo invalido ou superior a 367 dias.")
+    web=web_ajustes(e)
+    cur.execute("""SELECT cod_deposito,referencia,resposta,data_execucao FROM public.inventario_api_execucao
+        WHERE cod_empresa=%s AND data_execucao >= %s::date AND data_execucao < %s::date+INTERVAL '1 day'
+        AND referencia LIKE 'BR-WEB-%%' ORDER BY data_execucao,referencia LIMIT 20001""",(e,body.inicio,body.fim))
+    execs=dictrows(cur)
+    if len(execs)>20000:raise HTTPException(422,"Reduza o periodo.")
+    cur.execute("SELECT cod_deposito,referencia,cod_produto FROM public.br_inv_nf_item WHERE cod_empresa=%s",(e,))
+    usados=set(tuple(r) for r in cur.fetchall())
+    dados=[];erros=[];validos=[];inv_ids=set();card_ids=set();testes=sem=ja=0
+    for x in execs:
+        ref=x["referencia"];dep=x["cod_deposito"];w=web.get(ref,[])
+        if len(w)==1 and w[0][2]:testes+=1;continue
+        try:
+            if len(w)!=1:raise ValueError("Sem correspondencia unica no historico web.")
+            r,wr,_=w[0];res=x["resposta"] if isinstance(x["resposta"],dict) else json.loads(x["resposta"])
+            for s in (res,wr):
+                if s.get("status")!="APLICADO" or s.get("referencia")!=ref or int(s["cod_empresa"])!=e or int(s["cod_deposito"])!=dep or len(s["itens"])!=1:raise ValueError("Resultado de aplicacao inconsistente.")
+            i=res["itens"][0];j=wr["itens"][0];p=int(i["cod_produto"])
+            if p!=int(r["cod_produto"]) or p!=int(j["cod_produto"]) or dep!=int(r["cod_deposito"]):raise ValueError("Produto ou deposito divergente.")
+            if (dep,ref,p) in usados:ja+=1;continue
+            ant,novo,dif=[d6(i[k]) for k in ("estoque_atual","qtde_inventariada","diferenca")]
+            if ant+dif!=novo or [d6(j[k]) for k in ("estoque_atual","qtde_inventariada","diferenca")]!=[ant,novo,dif]:raise ValueError("Diferenca nao conciliada.")
+            if not dif:sem+=1;continue
+            if i.get("alterado") is not True or j.get("alterado") is not True:raise ValueError("Movimentacao nao confirmada.")
+            inv=int(i["codigo_inventario"]);ids=i["ids_cardex"]
+            if inv!=int(j["codigo_inventario"]) or not isinstance(ids,list) or not ids or len(set(ids))!=len(ids) or set(ids)!=set(j["ids_cardex"]):raise ValueError("Identificadores nativos divergentes.")
+            inv_ids.add(inv);card_ids.update(ids);validos.append((x,p,ant,novo,dif,inv,ids))
+        except (ValueError,TypeError,KeyError,InvalidOperation,AttributeError) as ex:erros.append({"referencia":ref,"motivo":str(ex)})
+    nativos=defaultdict(list);cards=defaultdict(list)
+    if inv_ids:
+        cur.execute("""SELECT h.codigo,h.processado AS cab_processado,i.cod_produto,i.cod_deposito,i.cod_interno,i.produto,i.processado,i.vl_un_fiscal
+            FROM public.tinvent_dep h JOIN public.tinvent_dep_itens i ON i.cod_empresa=h.cod_empresa AND i.cod_invent_dep=h.codigo
+            WHERE h.cod_empresa=%s AND h.codigo=ANY(%s)""",(e,list(inv_ids)))
+        for n in dictrows(cur):nativos[(n["codigo"],n["cod_produto"],n["cod_deposito"])].append(n)
+    if card_ids:
+        cur.execute("SELECT id,cod_produto,cod_deposito FROM public.tproduto_cardex WHERE cod_empresa=%s AND id=ANY(%s)",(e,list(card_ids)))
+        for c in dictrows(cur):cards[c["id"]].append(c)
+    for x,p,ant,novo,dif,inv,ids in validos:
+        dep=x["cod_deposito"];ref=x["referencia"]
+        try:
+            ns=nativos[(inv,p,dep)]
+            if len(ns)!=1 or ns[0]["cab_processado"]!=1 or ns[0]["processado"]!=1:raise ValueError("Inventario nativo nao localizado/processado de forma unica.")
+            if any(len(cards[k])!=1 or cards[k][0]["cod_produto"]!=p or cards[k][0]["cod_deposito"]!=dep for k in ids):raise ValueError("Cardex nao conciliado.")
+            n=ns[0];codigo=str(n["cod_interno"] or "").strip()
+            if not codigo:raise ValueError("Codigo interno ausente.")
+            custo=d6(n["vl_un_fiscal"])
+            if custo<=0:raise ValueError("Valor unitario fiscal historico ausente ou zero.")
+            q=abs(dif);total=(q*custo).quantize(Decimal(".01"),rounding=ROUND_HALF_UP)
+            dados.append({"referencia":ref,"cod_deposito":dep,"cod_produto":p,"codigo_inventario":inv,"ids_cardex":ids,"data":str(x["data_execucao"]),"codigo":codigo,"produto":n["produto"],"saldo":norm(ant),"contado":norm(novo),"diferenca":norm(dif),"quantidade":norm(q),"custo":norm(custo),"total":format(total,"f"),"operacao":"ENTRADA" if dif>0 else "SAIDA"})
+        except (ValueError,TypeError,KeyError,InvalidOperation) as ex:erros.append({"referencia":ref,"motivo":str(ex)})
+    dados.sort(key=lambda r:(r["operacao"],r["codigo"],r["referencia"]))
+    resumo={}
+    for op in ("ENTRADA","SAIDA"):
+        rows=[r for r in dados if r["operacao"]==op]
+        resumo[op]={"itens":len(rows),"notas":(len(rows)+99)//100,"valor":str(sum((Decimal(r["total"]) for r in rows),Decimal(0)))}
+    return {"itens":dados,"pendencias":erros,"testes":testes,"sem_diferenca":sem,"ja_em_lote":ja,"resumo":resumo,"revisao":digest([e,str(body.inicio),str(body.fim),dados,erros]),"fonte_custo":"TINVENT_DEP_ITENS.VL_UN_FISCAL"}
+
+@router.post("/regularizacao/previa")
+def regularizacao_previa(body:RecorteFiscal,usuario=Depends(obter_usuario_logado)):
+    with transacao() as cur:
+        acesso_fiscal(cur,usuario)
+        return previa_regularizacao(cur,body)
+
+@router.post("/regularizacao/gerar")
+def regularizacao_gerar(body:GerarFiscal,usuario=Depends(obter_usuario_logado)):
+    if body.confirmacao!="GERAR LOTES FISCAIS":raise HTTPException(422,"Confirmacao obrigatoria.")
+    with transacao() as cur:
+        nome=acesso_fiscal(cur,usuario)
+        cur.execute("SELECT pg_advisory_xact_lock(%s,%s)",(917042,body.cod_empresa))
+        d=previa_regularizacao(cur,body)
+        if d["revisao"]!=body.revisao:raise HTTPException(409,"Previa mudou. Atualize antes de gerar.")
+        if d["pendencias"]:raise HTTPException(409,"Existem ajustes nao conciliados. Resolva antes de gerar.")
+        if not d["itens"]:raise HTTPException(422,"Nenhum ajuste disponivel.")
+        lotes=[]
+        for op in ("ENTRADA","SAIDA"):
+            rows=[r for r in d["itens"] if r["operacao"]==op]
+            for start in range(0,len(rows),MAX_ROWS):
+                lote=uuid4().hex;grupo=rows[start:start+MAX_ROWS]
+                total=sum((Decimal(r["total"]) for r in grupo),Decimal(0))
+                cur.execute("""INSERT INTO public.br_inv_nf_lote(id,cod_empresa,operacao,usuario,inicio,fim,qtde_itens,valor_total)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""",(lote,body.cod_empresa,op,nome,body.inicio,body.fim,len(grupo),total))
+                for r in grupo:
+                    cur.execute("""INSERT INTO public.br_inv_nf_item(lote_id,cod_empresa,cod_deposito,referencia,cod_produto,dados)
+                       VALUES(%s,%s,%s,%s,%s,%s::jsonb)""",(lote,body.cod_empresa,r["cod_deposito"],r["referencia"],r["cod_produto"],json.dumps(r,ensure_ascii=True)))
+                lotes.append(lote)
+        return {"lotes":lotes,"resumo":d["resumo"]}
+
+def lote_fiscal(cur,lote):
+    cur.execute("SELECT * FROM public.br_inv_nf_lote WHERE id=%s",(lote,))
+    rows=dictrows(cur)
+    if len(rows)!=1:raise HTTPException(404,"Lote nao localizado.")
+    l=rows[0]
+    cur.execute("SELECT dados FROM public.br_inv_nf_item WHERE lote_id=%s ORDER BY cod_produto,referencia",(lote,))
+    itens=[r[0] if isinstance(r[0],dict) else json.loads(r[0]) for r in cur.fetchall()]
+    return l,itens
+
+def chave_lote(l):
+    return Nota(cod_empresa=l["cod_empresa"],modelo=l["modelo"],serie=l["serie"],sub_serie=l["sub_serie"],numero=l["numero"])
+
+def comparar_lote(cur,l,itens):
+    d=espelho_fiscal(cur,chave_lote(l))
+    esperado=Counter((r["cod_produto"],Decimal(r["quantidade"]),Decimal(r["custo"])) for r in itens)
+    real=Counter((r["cod_produto"],d6(r["qtde"]),d6(r["vl_unitario"])) for r in d["itens"])
+    igual=esperado==real
+    n=d["nota"]
+    autorizado=str(n["nfe_cod_status"] or "").strip() in ("100","150") and bool(str(n["nfe_protocolo"] or "").strip()) and n["cancelada"]==0
+    situacao="DIVERGENCIA" if not igual or (d["operacao"] not in (l["operacao"],"INDEFINIDA")) else "CANCELADA" if n["cancelada"] else "AUTORIZADA - CONFERIR" if autorizado else "ESTOQUE DESABILITADO" if d["estoque_bloqueado"] and d["operacao"]==l["operacao"] else "AGUARDANDO MASCARA / ESTOQUE"
+    return {"espelho":d,"itens_conferem":igual,"situacao":situacao}
+
+@router.get("/regularizacao/lotes")
+def regularizacao_lotes(cod_empresa:int=Query(ge=1,le=6),usuario=Depends(obter_usuario_logado)):
+    with transacao() as cur:
+        acesso_fiscal(cur,usuario)
+        cur.execute("SELECT * FROM public.br_inv_nf_lote WHERE cod_empresa=%s ORDER BY criado_em DESC,id",(cod_empresa,))
+        return {"lotes":dictrows(cur)}
+
+@router.get("/regularizacao/lotes/{lote}/excel")
+def regularizacao_excel(lote:str,usuario=Depends(obter_usuario_logado)):
+    with transacao() as cur:
+        acesso_fiscal(cur,usuario);l,itens=lote_fiscal(cur,lote)
+    data=planilha_itens([(r["codigo"],Decimal(r["quantidade"]),Decimal(r["custo"])) for r in itens])
+    return Response(data,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f'attachment; filename="{l["operacao"]}_{lote[:8]}.xlsx"',"Cache-Control":"no-store"})
+
+@router.post("/regularizacao/lotes/{lote}/vincular")
+def regularizacao_vincular(lote:str,body:VincularFiscal,usuario=Depends(obter_usuario_logado)):
+    if body.confirmacao!="VINCULAR NF":raise HTTPException(422,"Confirmacao obrigatoria.")
+    with transacao() as cur:
+        acesso_fiscal(cur,usuario)
+        cur.execute("SELECT pg_advisory_xact_lock(%s,%s)",(917042,body.nota.cod_empresa))
+        l,itens=lote_fiscal(cur,lote)
+        if l["cod_empresa"]!=body.nota.cod_empresa or l["numero"] is not None:raise HTTPException(409,"Empresa divergente ou lote ja vinculado.")
+        nf,existentes=nota_aberta(cur,body.nota)
+        if existentes:raise HTTPException(409,"Vincule uma NF vazia, antes da importacao.")
+        cur.execute("SELECT 1 FROM public.br_inv_nf_lote WHERE "+KEY,body.nota.chave())
+        if cur.fetchone():raise HTTPException(409,"NF ja vinculada.")
+        cur.execute("UPDATE public.br_inv_nf_lote SET modelo=%s,serie=%s,sub_serie=%s,numero=%s WHERE id=%s",(*body.nota.chave()[1:],lote))
+        return {"mensagem":"NF vinculada. Importe o Excel do lote na nota correspondente."}
+
+@router.get("/regularizacao/lotes/{lote}/conferir")
+def regularizacao_conferir(lote:str,usuario=Depends(obter_usuario_logado)):
+    with transacao() as cur:
+        acesso_fiscal(cur,usuario);l,itens=lote_fiscal(cur,lote)
+        if l["numero"] is None:raise HTTPException(409,"Vincule a NF primeiro.")
+        return comparar_lote(cur,l,itens)
+
+
 def verificar_instalacao(cur):
     cur.execute("SELECT nome,cod_empresa,inativo,u_imp_nf,u_gestor,u_invent_gestor FROM public.csenha WHERE false")
     cur.execute("SELECT "+NF_COLS+" FROM public.tnota_fiscal WHERE false AND "+ELIGIBLE)
@@ -442,3 +659,7 @@ def verificar_instalacao(cur):
     cur.execute("SELECT "+FISCAL_NF_COLS+" FROM public.tnota_fiscal WHERE false")
     cur.execute("SELECT "+FISCAL_ITEM_COLS+" FROM public.tnota_fiscal_item WHERE false")
     cur.execute("SELECT cod_empresa,tabela,valor FROM public.tgenerat WHERE false")
+    cur.execute("SELECT cod_empresa,cod_deposito,referencia,resposta,data_execucao FROM public.inventario_api_execucao WHERE false")
+    cur.execute("SELECT cod_empresa,codigo,processado FROM public.tinvent_dep WHERE false")
+    cur.execute("SELECT cod_empresa,cod_invent_dep,cod_produto,cod_deposito,cod_interno,produto,processado,vl_un_fiscal FROM public.tinvent_dep_itens WHERE false")
+    cur.execute("SELECT cod_empresa,id,cod_produto,cod_deposito FROM public.tproduto_cardex WHERE false")

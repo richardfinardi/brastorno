@@ -84,4 +84,4 @@ except BaseException:
     elif module.exists():module.unlink()
     raise
 print("Backup:",backup)
-print("API de importacao NF V1 instalada. Reinicie o Uvicorn.")
+print("API de importacao NF V4 instalada. Reinicie o Uvicorn.")
