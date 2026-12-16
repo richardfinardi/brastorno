@@ -18,6 +18,7 @@ from conexao import get_conn
 
 router = APIRouter(prefix="/brastorno/importacao_nf", tags=["Importacao NF"])
 MAX_ROWS = 100
+VERSAO = 6
 KEY = "cod_empresa=%s AND modelo=%s AND serie=%s AND sub_serie=%s AND numero=%s"
 ITEM_KEY = KEY.replace("numero=", "numero_nf=")
 ELIGIBLE = """modelo='55' AND cancelada=0
@@ -188,11 +189,16 @@ def conferir(cur,body):
     revisao=digest([nf,existentes,[(p,norm(q),norm(v)) for p,q,v,t in validos]]) if ok else ""
     return {"nota":nf,"existentes":existentes,"itens":saida,"validos":len(validos),"total":format(total,"f"),"revisao":revisao},validos
 
+@router.get("/versao")
+def versao(response: Response):
+    response.headers["Cache-Control"]="no-store, no-cache, must-revalidate"
+    return {"modulo":"importacao_nf","versao":VERSAO}
+
 @router.get("/perfil")
 def perfil(response: Response,usuario=Depends(obter_usuario_logado)):
     response.headers["Cache-Control"]="no-store"
     with transacao() as cur:
-        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":5}
+        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":VERSAO}
 
 @router.get("/notas")
 def notas(response: Response,cod_empresa:int=Query(ge=1,le=6),numero:int=Query(default=0,ge=0),usuario=Depends(obter_usuario_logado)):
@@ -480,10 +486,11 @@ def acesso_fiscal(cur,usuario):
 
 def d6(v):
     if v is None or str(v).strip()=="":raise ValueError("Valor nao informado.")
-    try:d=Decimal(str(v))
+    try:
+        d=Decimal(str(v).strip().replace(",","."))
+        if not d.is_finite():raise ValueError("Valor nao finito.")
+        q=d.quantize(Decimal(".000001"),rounding=ROUND_HALF_UP)
     except InvalidOperation as ex:raise ValueError("Valor numerico invalido.") from ex
-    if not d.is_finite():raise ValueError("Valor nao finito.")
-    q=d.quantize(Decimal(".000001"),rounding=ROUND_HALF_UP)
     if abs(q-d)>Decimal(".000000001"):raise ValueError("Precisao superior a seis casas.")
     return q
 
@@ -532,6 +539,7 @@ def previa_regularizacao(cur,body):
     for x in execs:
         ref=x["referencia"];dep=x["cod_deposito"];w=web.get(ref,[])
         if len(w)==1 and w[0][2]:testes+=1;continue
+        etapa="historico web"
         try:
             if len(w)!=1:raise ValueError("Sem correspondencia unica no historico web.")
             r,wr,_=w[0];res=x["resposta"] if isinstance(x["resposta"],dict) else json.loads(x["resposta"])
@@ -540,14 +548,16 @@ def previa_regularizacao(cur,body):
             i=res["itens"][0];j=wr["itens"][0];p=int(i["cod_produto"])
             if p!=int(r["cod_produto"]) or p!=int(j["cod_produto"]) or dep!=int(r["cod_deposito"]):raise ValueError("Produto ou deposito divergente.")
             if (dep,ref,p) in usados:ja+=1;continue
+            etapa="quantidades do resultado CPS"
             ant,novo,dif=[d6(i[k]) for k in ("estoque_atual","qtde_inventariada","diferenca")]
             if ant+dif!=novo or [d6(j[k]) for k in ("estoque_atual","qtde_inventariada","diferenca")]!=[ant,novo,dif]:raise ValueError("Diferenca nao conciliada.")
             if not dif:sem+=1;continue
             if i.get("alterado") is not True or j.get("alterado") is not True:raise ValueError("Movimentacao nao confirmada.")
+            etapa="identificadores do inventario"
             inv=int(i["codigo_inventario"]);ids=i["ids_cardex"]
             if inv!=int(j["codigo_inventario"]) or not isinstance(ids,list) or not ids or len(set(ids))!=len(ids) or set(ids)!=set(j["ids_cardex"]):raise ValueError("Identificadores nativos divergentes.")
             inv_ids.add(inv);card_ids.update(ids);validos.append((x,p,ant,novo,dif,inv,ids))
-        except (ValueError,TypeError,KeyError,InvalidOperation,AttributeError) as ex:erros.append({"referencia":ref,"motivo":str(ex)})
+        except (ValueError,TypeError,KeyError,InvalidOperation,AttributeError) as ex:erros.append({"referencia":ref,"motivo":etapa+": "+str(ex)})
     nativos=defaultdict(list);cards=defaultdict(list)
     if inv_ids:
         cur.execute("""SELECT h.codigo,h.processado AS cab_processado,i.cod_produto,i.cod_deposito,i.cod_interno,i.produto,i.processado,i.vl_un_fiscal
@@ -560,12 +570,14 @@ def previa_regularizacao(cur,body):
     valores_usados=set()
     for x,p,ant,novo,dif,inv,ids in validos:
         dep=x["cod_deposito"];ref=x["referencia"]
+        etapa="conciliacao inventario e Cardex"
         try:
             ns=nativos[(inv,p,dep)]
             if len(ns)!=1 or ns[0]["cab_processado"]!=1 or ns[0]["processado"]!=1:raise ValueError("Inventario nativo nao localizado/processado de forma unica.")
             if any(len(cards[k])!=1 or cards[k][0]["cod_produto"]!=p or cards[k][0]["cod_deposito"]!=dep for k in ids):raise ValueError("Cardex nao conciliado.")
             n=ns[0];codigo=str(n["cod_interno"] or "").strip()
             if not codigo:raise ValueError("Codigo interno ausente.")
+            etapa="valor unitario fiscal"
             custo=custo_positivo(n["vl_un_fiscal"]);fonte="INVENTARIO FISCAL"
             if custo is None:
                 custo=custo_cardex(cards,ids,"vl_custo_fiscal");fonte="CARDEX FISCAL"
@@ -584,14 +596,14 @@ def previa_regularizacao(cur,body):
                 erros.append({"referencia":ref,"codigo":codigo,"motivo":"Informe valor unitario fiscal positivo e confirme a previa."})
             q=abs(dif);total=(q*custo).quantize(Decimal(".01"),rounding=ROUND_HALF_UP) if custo is not None else None
             dados.append({"referencia":ref,"cod_deposito":dep,"cod_produto":p,"codigo_inventario":inv,"ids_cardex":ids,"data":str(x["data_execucao"]),"codigo":codigo,"produto":n["produto"],"saldo":norm(ant),"contado":norm(novo),"diferenca":norm(dif),"quantidade":norm(q),"custo":norm(custo) if custo is not None else None,"custo_original":norm(original) if original is not None else None,"fonte_original":fonte_original,"fonte_custo":fonte,"total":format(total,"f") if total is not None else None,"operacao":"ENTRADA" if dif>0 else "SAIDA"})
-        except (ValueError,TypeError,KeyError,InvalidOperation) as ex:erros.append({"referencia":ref,"motivo":str(ex)})
+        except (ValueError,TypeError,KeyError,InvalidOperation) as ex:erros.append({"referencia":ref,"motivo":etapa+": "+str(ex)})
     if set(body.valores)-valores_usados:raise HTTPException(409,"Existem valores manuais fora do recorte atual. Limpe os valores e atualize.")
     dados.sort(key=lambda r:(r["operacao"],r["codigo"],r["referencia"]))
     resumo={}
     for op in ("ENTRADA","SAIDA"):
         rows=[r for r in dados if r["operacao"]==op]
         resumo[op]={"itens":len(rows),"notas":(len(rows)+99)//100,"valor":str(sum((Decimal(r["total"]) for r in rows if r["total"] is not None),Decimal(0)))}
-    return {"itens":dados,"pendencias":erros,"testes":testes,"sem_diferenca":sem,"ja_em_lote":ja,"resumo":resumo,"revisao":digest([e,str(body.inicio),str(body.fim),dados,erros]),"fonte_custo":"INVENTARIO / CARDEX / MANUAL"}
+    return {"itens":dados,"pendencias":erros,"testes":testes,"sem_diferenca":sem,"ja_em_lote":ja,"resumo":resumo,"revisao":digest([e,str(body.inicio),str(body.fim),dados,erros]),"fonte_custo":"INVENTARIO / CARDEX / MANUAL","versao":VERSAO}
 
 @router.post("/regularizacao/previa")
 def regularizacao_previa(body:RecorteFiscal,usuario=Depends(obter_usuario_logado)):
