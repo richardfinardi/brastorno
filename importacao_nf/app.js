@@ -104,7 +104,7 @@ function mostrarFiscal(d){
  for(const [label,value] of kpis){const el=document.createElement("div");el.className="metric";const a=document.createElement("small"),b=document.createElement("b");a.textContent=label;b.textContent=pure(value);el.append(a,b);$("fiscalKpis").append(el)}
  $("espelhoItens").replaceChildren();
  const flag=v=>v===0?"NAO":v===1?"SIM":"INDEFINIDO";
- for(const i of d.itens){const tr=$("espelhoItens").insertRow();for(const v of [i.aut_,i.codigo,i.produto,i.cfop,i.cf_numero,i.qtde,moneyOrDash(i.vl_unitario),moneyOrDash(i.vl_total),moneyOrDash(i.vl_icms),moneyOrDash(i.vl_ipi),moneyOrDash(i.vl_reais_pis),moneyOrDash(i.vl_reais_cofins),moneyOrDash(i.vibs_ub54a),moneyOrDash(i.vcbs_ub115),i.tp_movimento_deposito??"INDEFINIDO",flag(i.movimenta_estoque),flag(i.estoque_movimentado),i.tipo_financeiro??"-"])td(tr,v)}
+ for(const i of d.itens){const tr=$("espelhoItens").insertRow();for(const v of [i.aut_,i.codigo,i.produto,i.cfop,i.cf_numero,i.qtde,moneyOrDash(i.vl_unitario),moneyOrDash(i.vl_total),moneyOrDash(i.vl_icms),moneyOrDash(i.vl_ipi),moneyOrDash(i.vl_reais_pis),moneyOrDash(i.vl_reais_cofins),moneyOrDash(i.vibs_ub54a),moneyOrDash(i.vcbs_ub115),i.tp_movimento_deposito??"INDEFINIDO",(Number.isInteger(i.tp_movimento_deposito)?(i.tp_movimento_deposito===0?"NAO":"SIM"):"INDEFINIDO"),flag(i.estoque_movimentado),i.tipo_financeiro??"-"])td(tr,v)}
  sync();
 }
 $("espelho").onclick=()=>run(async()=>{if(!nota)throw Error("Selecione a NF.");limparFiscal();mostrarFiscal(await post("/espelho-fiscal",nota));message("Espelho consultado no CPS.")});
