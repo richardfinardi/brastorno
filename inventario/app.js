@@ -163,7 +163,7 @@ function setEmpresa(v){
   aviso("Conclua ou interrompa o processamento antes de trocar de empresa.",true);return
  }
  selecaoRecontagem.clear();selecaoAplicarCps.clear();
- empresa=Number(v)||1;pagina=1;rascunhos={};filtrosAtivos={};filtrosDist={};previewPagina=1;previewSelecionados.clear();
+ contadosSelecionados.clear();contadosAtuais=[];contadosPagina=1;serieContados++;empresa=Number(v)||1;pagina=1;rascunhos={};filtrosAtivos={};filtrosDist={};previewPagina=1;previewSelecionados.clear();
  aplicarCpsHabilitado=false;aplicarCpsConfigurado=false;aplicarCpsDisponivel=false;consultaPermissaoCps++;atualizarVisaoAplicarCps();
  localStorage.setItem("br_invent_empresa",empresa);
  camposFiltros.forEach(function(k){var el=$("filtro_"+k);if(el)el.value=""});
@@ -1545,6 +1545,56 @@ async function exportarContadosCompleto(){
 window.BRExportarContadosCompleto=exportarContadosCompleto;
 
 
+
+async function exportarContadosNF(){
+ if(!isGestor()){aviso("Acesso exclusivo de gestor.",true);return}
+ var emp=empresa,btn=$("btnExportarContadosNF"),texto=btn.textContent,base=urlContados(false).replace("/contados?","/contados/valores?"),modo=$("escopoExportarNF").value;
+ if(modo==="selecionados"&&!contadosSelecionados.size){aviso("Selecione os materiais para exportar.",true);return}
+ var selecionados=new Set(contadosSelecionados.keys());
+ btn.disabled=true;btn.textContent="Preparando NF...";
+ try{
+  var lista=[],vistos=new Set(),pg=1;
+  // Ler novamente o recorte no servidor, inclusive para itens selecionados.
+  // A selecao pode ter sido feita em varias paginas do filtro atual.
+  while(true){
+   if(emp!==empresa||aba!=="contados")throw Error("Empresa ou aba alterada. Exporte novamente.");
+   var q=base.replace(/([?&])pagina=\d+/,"$1pagina="+pg);
+   var d=await api(q);
+   for(var p of (d.materiais||[])){
+    var k=Number(p.cod_produto);
+    if(vistos.has(k))continue;vistos.add(k);
+    if(modo==="selecionados"&&!selecionados.has(k))continue;
+    lista.push(p);
+   }
+   if(!d.tem_mais)break;
+   if(pg++>=250)throw Error("Filtro muito amplo. Reduza o recorte.");
+  }
+  if(modo==="selecionados"&&lista.length!==selecionados.size)throw Error("Existem selecionados fora do filtro atual. Desmarque e selecione novamente.");
+  var itens=[],ignorados=0,zerados=0,erros=[];
+  for(var p of lista){
+   if(!["PENDENTE","APLICADA"].includes(p.status_ultima_contagem)){ignorados++;continue}
+   var qtd=qtdHistoricoContado(p), custo=p.preco_custo_atual, codigo=String(p.codigo_interno||"").trim();
+   if(qtd===0){ignorados++;continue}
+   if(!codigo||qtd===null||!Number.isFinite(qtd)||qtd<0||custo===null||custo===undefined||custo===""||!Number.isFinite(Number(custo))||Number(custo)<0){erros.push(codigo||("#"+p.cod_produto));continue}
+   if(Number(custo)===0)zerados++;
+   // Precisao maxima da importacao: 6 casas, sem arredondar silenciosamente.
+   itens.push({codigo_interno:codigo,quantidade:String(qtd),valor_unitario:String(custo)});
+  }
+  if(erros.length)throw Error("Material sem codigo, quantidade ou custo valido: "+erros.slice(0,12).join(", ")+(erros.length>12?" e outros":"")+". Corrija antes de exportar.");
+  if(!itens.length)throw Error("Nenhum material elegivel (contagem pendente/aplicada e quantidade positiva).");
+  itens.sort(function(a,b){return a.codigo_interno.localeCompare(b.codigo_interno,"pt-BR",{numeric:true})});
+  if(emp!==empresa||aba!=="contados")throw Error("Empresa ou aba alterada. Exporte novamente.");
+  if(!confirm("Exportar "+itens.length+" itens em "+Math.ceil(itens.length/100)+" planilha(s) de ate 100 itens?\nQuantidade: ultima contagem.\nValor unitario: custo atual do CPS.\nIgnorados (zero, rejeitados ou recontagem): "+ignorados+".\nItens com custo zero: "+zerados+".\nNenhuma NF sera criada ou alterada."))return;
+  var r=await fetch(API+"/brastorno/importacao_nf/exportar-inventario",{method:"POST",headers:{"Authorization":"Bearer "+localStorage.getItem("brastorno_token"),"Content-Type":"application/json"},body:JSON.stringify({cod_empresa:emp,itens:itens}),cache:"no-store"});
+  if(!r.ok){var det="HTTP "+r.status;try{var v=await r.json();if(typeof v.detail==="string")det=v.detail}catch(e){}throw Error(det)}
+  var blob=await r.blob();if(!blob.size)throw Error("Arquivo vazio.");
+  var u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download="BRASTORNO_NF_EMPRESA_"+emp+(itens.length>100?"_LOTES.zip":"_001.xlsx");document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},2500);
+  aviso("Exportados "+itens.length+" itens para "+Math.ceil(itens.length/100)+" nota(s).");
+ }catch(e){aviso("Exportacao NF: "+erroMsg(e),true)}
+ finally{btn.disabled=false;btn.textContent=texto}
+}
+window.BRExportarContadosNF=exportarContadosNF;
+
 function saldoHistoricoContado(p){
  var r=(p.historico||[])[0]||{};
  if(p.saldo_cps_contagem!==undefined&&p.saldo_cps_contagem!==null)return Number(p.saldo_cps_contagem);
@@ -1570,6 +1620,7 @@ async function carregarContados(){
   }
   if(e!==empresa||request!==serieContados||aba!=="contados")return;
   contadosAtuais=d.materiais||[];
+  contadosAtuais.forEach(function(p){var k=Number(p.cod_produto);if(contadosSelecionados.has(k))contadosSelecionados.set(k,p)});
   $("totalContadosListagem").textContent=fmt(d.total)+" material(is) com contagem registrada"+
     (comValores?"":" | Atualize a API para exibir o custo");
   var t="<div class='tabela contados-tabela'><table><thead><tr><th>Selecionar</th><th>Codigo</th>"+

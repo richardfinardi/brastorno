@@ -41,7 +41,7 @@ function render(){
  });metrics();sync()
 }
 function renderExistentes(items){
- $("existingCount").textContent=items.length;$("existing").replaceChildren();
+ $("existingCount").textContent=items.length; $("vagas").textContent=Math.max(0,100-items.length)+" de 100 vagas disponiveis";$("existing").replaceChildren();
  for(const i of items){const tr=$("existing").insertRow();td(tr,i.aut_);td(tr,i.codigo);td(tr,i.produto,"desc");td(tr,i.qtde,"num");td(tr,money(i.vl_unitario),"num");td(tr,money(i.vl_total),"num")}
 }
 async function listar(){
@@ -73,8 +73,8 @@ async function validar(){
 $("sair").onclick=()=>{localStorage.removeItem("brastorno_token");localStorage.removeItem("brastorno_usuario_nome");location.replace("../login.html")};
 $("buscar").onclick=()=>run(listar);$("empresa").onchange=()=>run(listar);$("notas").onchange=()=>run(selecionar);$("hist").onclick=()=>run(historico);
 $("modelo").onclick=()=>run(async()=>{const r=await api("/modelo");const u=URL.createObjectURL(await r.blob());const a=document.createElement("a");a.href=u;a.download="modelo_importacao_nf.xlsx";a.click();setTimeout(()=>URL.revokeObjectURL(u),5000)});
-$("carregar").onclick=()=>run(async()=>{const f=$("arquivo").files[0];if(!f||!f.name.toLowerCase().endsWith(".xlsx"))throw Error("Selecione um arquivo XLSX.");if(f.size>2000000)throw Error("Limite de 2 MB.");if(linhas.length&&!confirm("Substituir a previa atual?"))return;linhas=(await (await api("/excel",{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:f})).json()).itens;invalidar();render();if(nota)await validar();else message("Planilha carregada. Selecione a NF e valide.");});
-$("adicionar").onclick=()=>{if(linhas.length>=500){message("Maximo de 500 linhas.","err");return}linhas.push({codigo_interno:"",quantidade:"1",valor_unitario:"0"});invalidar();render()};
+$("carregar").onclick=()=>run(async()=>{const f=$("arquivo").files[0];if(!f||!f.name.toLowerCase().endsWith(".xlsx"))throw Error("Selecione um arquivo XLSX.");if(f.size>2000000)throw Error("Limite de 2 MB.");if(linhas.length&&!confirm("Substituir a previa atual?"))return;const novas=(await (await api("/excel",{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:f})).json()).itens;if(novas.length>100)throw Error("Maximo de 100 itens por NF.");linhas=novas;invalidar();render();if(nota)await validar();else message("Planilha carregada. Selecione a NF e valide.");});
+$("adicionar").onclick=()=>{if(linhas.length>=100){message("Maximo de 100 itens por NF.","err");return}linhas.push({codigo_interno:"",quantidade:"1",valor_unitario:"0"});invalidar();render()};
 $("limpar").onclick=()=>{if(linhas.length&&!confirm("Limpar a previa?"))return;linhas=[];$("arquivo").value="";invalidar();render()};
 $("filtro").oninput=render;$("fechado").onchange=sync;$("validar").onclick=()=>run(validar);
 $("gravar").onclick=()=>run(async()=>{if(!nota||!validacao?.revisao||!$("fechado").checked)throw Error("Valide e confirme antes de gravar.");if(!confirm("Incluir "+linhas.length+" itens na NF "+nota.numero+" ("+money(validacao.total)+")?"))return;

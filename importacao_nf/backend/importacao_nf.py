@@ -17,7 +17,7 @@ from auth import obter_usuario_logado
 from conexao import get_conn
 
 router = APIRouter(prefix="/brastorno/importacao_nf", tags=["Importacao NF"])
-MAX_ROWS = 500
+MAX_ROWS = 100
 KEY = "cod_empresa=%s AND modelo=%s AND serie=%s AND sub_serie=%s AND numero=%s"
 ITEM_KEY = KEY.replace("numero=", "numero_nf=")
 ELIGIBLE = """modelo='55' AND cancelada=0
@@ -141,6 +141,8 @@ def nota_aberta(cur,nota):
 
 def conferir(cur,body):
     nf,existentes=nota_aberta(cur,body.nota)
+    if len(existentes)+len(body.itens)>MAX_ROWS:
+        raise HTTPException(422, f'Limite de 100 itens por NF. Ja existem {len(existentes)}; restam {max(0,MAX_ROWS-len(existentes))} vagas.')
     validos=[]; saida=[]; total=Decimal(0); lookup={}
     for idx,l in enumerate(body.itens,1):
         c=l.codigo_interno.strip()
@@ -181,7 +183,7 @@ def conferir(cur,body):
 def perfil(response: Response,usuario=Depends(obter_usuario_logado)):
     response.headers["Cache-Control"]="no-store"
     with transacao() as cur:
-        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":1}
+        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":2}
 
 @router.get("/notas")
 def notas(response: Response,cod_empresa:int=Query(ge=1,le=6),numero:int=Query(default=0,ge=0),usuario=Depends(obter_usuario_logado)):
@@ -245,7 +247,7 @@ def ler_excel(data):
                 raise ValueError("Linha %s: preencha as tres colunas."%n)
             itens.append({"codigo_interno":vals[0],"quantidade":str(vals[1]),"valor_unitario":str(vals[2])})
             if len(itens)>MAX_ROWS:
-                raise ValueError("Maximo de 500 itens por importacao.")
+                raise ValueError("Maximo de 100 itens por nota fiscal.")
         if not itens:
             raise ValueError("Planilha sem itens.")
         return {"itens":itens}
@@ -324,8 +326,61 @@ def historico(nota:Nota,usuario=Depends(obter_usuario_logado)):
         cur.execute("""SELECT criado_em,usuario,qtde_itens,valor_total,aut_inicio,aut_fim FROM public.br_imp_nf_log WHERE """+KEY+" ORDER BY criado_em DESC LIMIT 100",nota.chave())
         return {"historico":dictrows(cur)}
 
+
+class ExportarInventario(BaseModel):
+    cod_empresa: int = Field(ge=1,le=6)
+    itens: list[Linha] = Field(min_length=1,max_length=10000)
+
+def planilha_itens(rows):
+    wb=Workbook()
+    ws=wb.active; ws.title="Itens"
+    ws.append(HEADERS)
+    for c in ws[1]:
+        c.font=Font(bold=True,color="FFFFFF")
+        c.fill=PatternFill("solid",fgColor="142446")
+    for col,w in zip("ABC",(32,20,24)):
+        ws.column_dimensions[col].width=w
+    for idx,(codigo,q,v) in enumerate(rows,2):
+        c=ws.cell(idx,1,codigo)
+        c.data_type="s"
+        c.number_format="@"
+        ws.cell(idx,2,q).number_format="0.######"
+        ws.cell(idx,3,v).number_format="0.00####"
+    ws.freeze_panes="A2"
+    out=BytesIO(); wb.save(out); wb.close()
+    return out.getvalue()
+
+@router.post("/exportar-inventario")
+def exportar_inventario(body:ExportarInventario,usuario=Depends(obter_usuario_logado)):
+    # Exportacao nao grava no CPS. Acesso limitado aos gestores do inventario.
+    with transacao() as cur:
+        cur.execute("""SELECT u_invent_gestor FROM public.csenha
+            WHERE cod_empresa=1 AND COALESCE(inativo,0)=0 AND UPPER(TRIM(nome))=UPPER(TRIM(%s))""",(str(usuario),))
+        rows=cur.fetchall()
+        if len(rows)!=1 or not habilitado(rows[0][0]):
+            raise HTTPException(403,"Acesso exclusivo do gestor de inventario.")
+    dados=[]; vistos=set()
+    for i,l in enumerate(body.itens,1):
+        c=l.codigo_interno.strip()
+        try:
+            if not c or c in vistos or any(ord(ch)<32 for ch in c):
+                raise ValueError("Codigo vazio, invalido ou duplicado.")
+            q=decimal(l.quantidade,Decimal("0.000001"),Decimal("999999999"),6)
+            v=decimal(l.valor_unitario,Decimal(0),Decimal("999999999"),6)
+        except ValueError as exc:
+            raise HTTPException(422,f"Linha {i} ({c}): {exc}") from exc
+        vistos.add(c);dados.append((c,q,v))
+    prefixo=f"BRASTORNO_NF_EMPRESA_{body.cod_empresa}"
+    if len(dados)<=MAX_ROWS:
+        return Response(planilha_itens(dados),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f'attachment; filename="{prefixo}_001.xlsx"',"Cache-Control":"no-store"})
+    out=BytesIO()
+    with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED) as z:
+        for i in range(0,len(dados),MAX_ROWS):
+            z.writestr(f"{prefixo}_{i//MAX_ROWS+1:03d}.xlsx",planilha_itens(dados[i:i+MAX_ROWS]))
+    return Response(out.getvalue(),media_type="application/zip",headers={"Content-Disposition":f'attachment; filename="{prefixo}_LOTES.zip"',"Cache-Control":"no-store"})
+
 def verificar_instalacao(cur):
-    cur.execute("SELECT nome,cod_empresa,inativo,u_imp_nf,u_gestor FROM public.csenha WHERE false")
+    cur.execute("SELECT nome,cod_empresa,inativo,u_imp_nf,u_gestor,u_invent_gestor FROM public.csenha WHERE false")
     cur.execute("SELECT "+NF_COLS+" FROM public.tnota_fiscal WHERE false AND "+ELIGIBLE)
     cur.execute("SELECT "+PROD_COLS+",inativo,cod_empresa FROM public.tproduto WHERE false")
     cur.execute("SELECT "+INSERT_COLS+",estoque_movimentado FROM public.tnota_fiscal_item WHERE false")
