@@ -18,7 +18,7 @@ from conexao import get_conn
 
 router = APIRouter(prefix="/brastorno/importacao_nf", tags=["Importacao NF"])
 MAX_ROWS = 100
-VERSAO = 7
+VERSAO = 8
 KEY = "cod_empresa=%s AND modelo=%s AND serie=%s AND sub_serie=%s AND numero=%s"
 ITEM_KEY = KEY.replace("numero=", "numero_nf=")
 ELIGIBLE = """modelo='55' AND cancelada=0
@@ -201,7 +201,11 @@ def versao(response: Response):
 def perfil(response: Response,usuario=Depends(obter_usuario_logado)):
     response.headers["Cache-Control"]="no-store"
     with transacao() as cur:
-        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":VERSAO}
+        nome=permissao(cur,usuario)
+        cur.execute("SELECT u_invent_gestor,u_gestor FROM public.csenha WHERE cod_empresa=1 AND COALESCE(inativo,0)=0 AND UPPER(TRIM(nome))=UPPER(TRIM(%s))",(nome,))
+        rows=cur.fetchall()
+        regularizacao=len(rows)==1 and any(habilitado(v) for v in rows[0])
+        return {"usuario":nome,"importacao_nf":True,"regularizacao_fiscal":regularizacao,"versao":VERSAO}
 
 @router.get("/notas")
 def notas(response: Response,cod_empresa:int=Query(ge=1,le=6),numero:int=Query(default=0,ge=0),usuario=Depends(obter_usuario_logado)):
@@ -423,18 +427,18 @@ def espelho_fiscal(cur, nota):
         tipos.add("ENTRADA" if re.fullmatch(r"[123][0-9]{3}",cfop) else "SAIDA" if re.fullmatch(r"[567][0-9]{3}",cfop) else "INDEFINIDA")
     operacao=next(iter(tipos)) if len(tipos)==1 else "INDEFINIDA"
     nenhum_movimentado=bool(itens) and all(i["estoque_movimentado"]==0 for i in itens)
-    flags_validos=bool(itens) and all(i["movimenta_estoque"] in (0,1) for i in itens)
-    bloqueado=bool(itens) and all(i["movimenta_estoque"]==0 for i in itens) and nenhum_movimentado
+    flags_validos=bool(itens) and all(isinstance(i["tp_movimento_deposito"],int) for i in itens)
+    bloqueado=bool(itens) and all(i["tp_movimento_deposito"]==0 for i in itens) and nenhum_movimentado
     alertas=[]
     if not elegivel: alertas.append("NF fora da condicao de digitacao ou com sinal de processamento fiscal/financeiro.")
     if not itens or len(itens)>MAX_ROWS: alertas.append("NF sem itens ou acima do limite de 100.")
     if not nenhum_movimentado: alertas.append("Estoque ja movimentado ou indicador de movimentacao nao confirmado.")
-    if not flags_validos: alertas.append("Indicador de movimentacao indefinido em um ou mais itens.")
+    if not flags_validos: alertas.append("TP_MOVIMENTO_DEPOSITO indefinido em um ou mais itens.")
     if operacao=="INDEFINIDA": alertas.append("CFOP ausente, invalido ou operacoes misturadas.")
-    if not bloqueado: alertas.append("Movimentacao de estoque ainda nao desabilitada em todos os itens.")
+    if not bloqueado: alertas.append("TP_MOVIMENTO_DEPOSITO ainda diferente de zero ou estoque ja movimentado.")
     # Nao interpretar tipo_financeiro sem validar os codigos do CPS.
     return {"nota":nf,"itens":itens,"operacao":operacao,"estoque_bloqueado":bloqueado,
-        "pode_desabilitar":elegivel and 0<len(itens)<=MAX_ROWS and nenhum_movimentado and flags_validos and operacao!="INDEFINIDA",
+        "pode_desabilitar":elegivel and 0<len(itens)<=MAX_ROWS and nenhum_movimentado and flags_validos and not bloqueado and operacao!="INDEFINIDA",
         "alertas":alertas,"revisao":digest([nf,itens]),"financeiro_validado":False}
 
 @router.post("/espelho-fiscal")
@@ -461,7 +465,7 @@ def desabilitar_estoque(body:BloquearEstoque,usuario=Depends(obter_usuario_logad
         if not antes["pode_desabilitar"] or antes["operacao"]!=body.operacao:
             raise HTTPException(409,"NF nao atende as condicoes de seguranca ou CFOP nao corresponde a operacao.")
         chave=body.nota.chave()
-        cur.execute("UPDATE public.tnota_fiscal_item SET movimenta_estoque=0 WHERE "+ITEM_KEY+" AND movimenta_estoque=1 AND estoque_movimentado=0",chave)
+        cur.execute("UPDATE public.tnota_fiscal_item SET tp_movimento_deposito=0 WHERE "+ITEM_KEY+" AND tp_movimento_deposito<>0 AND estoque_movimentado=0",chave)
         alterados=cur.rowcount
         depois=espelho_fiscal(cur,body.nota)
         if not depois["estoque_bloqueado"]:
@@ -470,7 +474,7 @@ def desabilitar_estoque(body:BloquearEstoque,usuario=Depends(obter_usuario_logad
             (cod_empresa,modelo,serie,sub_serie,numero,usuario,operacao,alterados,antes,depois)
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb)""",
             (*chave,nome,body.operacao,alterados,json.dumps(antes,default=str),json.dumps(depois,default=str)))
-        return {"alterados":alterados,"espelho":depois,"mensagem":"MOVIMENTA_ESTOQUE=0 confirmado. Financeiro e comportamento na transmissao ainda exigem validacao no CPS."}
+        return {"alterados":alterados,"espelho":depois,"mensagem":"TP_MOVIMENTO_DEPOSITO=0 confirmado em todos os itens. Financeiro e comportamento na transmissao ainda exigem validacao no CPS."}
 
 
 # Regularizacao fiscal baseada no resultado persistido da execucao, nao no saldo atual.

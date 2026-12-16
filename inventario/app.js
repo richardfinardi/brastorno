@@ -1833,6 +1833,12 @@ $("filtroMetodoReposicao").value=metodoReposicao;
   if(!gestor)inicial="contagem";
   else if(inicial==="contagem")inicial="conferencia";
   trocarAba(inicial);
+  if(gestor){
+   fetch(API+"/brastorno/importacao_nf/perfil",{headers:{Authorization:"Bearer "+localStorage.getItem("brastorno_token")},cache:"no-store"})
+    .then(function(r){return r.ok?r.json():null})
+    .then(function(p){if(p&&p.regularizacao_fiscal===true)$("acessoRegularizacaoFiscal").hidden=false})
+    .catch(function(){});
+  }
  }catch(e){$("corpo").innerHTML="<div class='erro-caixa'>"+esc(erroMsg(e))+
   "<br>Verifique a instalacao da API WEB e as permissoes CSENHA U_INVENT / U_INVENT_GESTOR.</div>";}
 })();

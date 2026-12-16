@@ -14,3 +14,5 @@
 - Exportacao antiga do inventario desativada. A previa de divergencias usa contagens aplicadas, mas nao pode gerar arquivos ate confirmar a fonte persistida dos ajustes reais (saldo imediatamente anterior, quantidade efetiva e identificador da movimentacao).
 
 V5: mantem ajustes conciliados visiveis mesmo sem custo fiscal. Sugere valor fiscal do inventario, depois valor fiscal do Cardex e custo do Cardex, nesta ordem; se nenhum positivo, exige valor informado e nova previa. O operador confere a origem; os dados do lote registram valor original e utilizado. Totais parciais enquanto houver pendencias; nenhuma emissao automatica.
+
+V8: a acao de desabilitar estoque em NF vinculada ao lote altera exclusivamente TNOTA_FISCAL_ITEM.TP_MOVIMENTO_DEPOSITO para zero. A verificacao considera esse campo e ESTOQUE_MOVIMENTADO=0; MOVIMENTA_ESTOQUE fica apenas informativo. Permissoes fiscais existentes passam a controlar tambem o link de regularizacao no inventario. Testar a finalizacao CPS antes de transmitir. Nao reverte flags alterados em versoes anteriores.
