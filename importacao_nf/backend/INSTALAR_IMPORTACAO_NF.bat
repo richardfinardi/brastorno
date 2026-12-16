@@ -13,10 +13,12 @@ curl.exe -fLsS "%BASE%/importacao_nf.py" -o "%TMPDIR%\importacao_nf.py" || goto 
 curl.exe -fLsS "%BASE%/importacao_nf_setup.sql" -o "%TMPDIR%\importacao_nf_setup.sql" || goto :erro
 curl.exe -fLsS "%BASE%/instalar_importacao_nf.py" -o "%TMPDIR%\instalar_importacao_nf.py" || goto :erro
 echo [2/3] Validando dependencia...
-python -c "import openpyxl" 2>nul
+python -s -c "import openpyxl" 2>nul
 if errorlevel 1 (
-    python -m pip install "openpyxl>=3.1,<4" || goto :erro
+    echo Instalando dependencia global para o agente. Execute como administrador.
+    python -s -m pip install --no-user "openpyxl>=3.1,<4" || goto :erro
 )
+python -s -c "import openpyxl; print(openpyxl.__file__)" || goto :erro
 echo [3/3] Instalando e validando estrutura...
 python "%TMPDIR%\instalar_importacao_nf.py" "%TMPDIR%" || goto :erro
 rmdir /s /q "%TMPDIR%"
