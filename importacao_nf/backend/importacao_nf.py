@@ -18,7 +18,7 @@ from conexao import get_conn
 
 router = APIRouter(prefix="/brastorno/importacao_nf", tags=["Importacao NF"])
 MAX_ROWS = 100
-VERSAO = 6
+VERSAO = 7
 KEY = "cod_empresa=%s AND modelo=%s AND serie=%s AND sub_serie=%s AND numero=%s"
 ITEM_KEY = KEY.replace("numero=", "numero_nf=")
 ELIGIBLE = """modelo='55' AND cancelada=0
@@ -134,7 +134,7 @@ def nota_aberta(cur,nota):
     rows=dictrows(cur)
     if len(rows)!=1:
         raise HTTPException(409,"NF nao localizada ou indisponivel para importacao.")
-    cur.execute("SELECT aut_,codigo,produto,qtde,vl_unitario,vl_total,estoque_movimentado FROM public.tnota_fiscal_item WHERE "+ITEM_KEY+" ORDER BY aut_",nota.chave())
+    cur.execute("SELECT aut_,codigo,cod_produto,produto,qtde,vl_unitario,vl_total,estoque_movimentado FROM public.tnota_fiscal_item WHERE "+ITEM_KEY+" ORDER BY aut_",nota.chave())
     itens=dictrows(cur)
     if any(str(i["estoque_movimentado"] or 0)!="0" for i in itens):
         raise HTTPException(409,"NF ja possui item com estoque movimentado.")
@@ -185,6 +185,9 @@ def conferir(cur,body):
             row["erro"]=str(exc)
         saida.append(row)
     ok=len(validos)==len(body.itens)
+    if ok and vinculo:
+        if Counter((p["codigo"],q,v) for p,q,v,t in validos)!=Counter((r["cod_produto"],Decimal(r["quantidade"]),Decimal(r["custo"])) for r in rows):
+            raise HTTPException(409,"Codigo do produto atual diverge do cadastro congelado no lote fiscal.")
     # Inclui cadastro e estado atual para detectar alteracoes entre previa e envio.
     revisao=digest([nf,existentes,[(p,norm(q),norm(v)) for p,q,v,t in validos]]) if ok else ""
     return {"nota":nf,"existentes":existentes,"itens":saida,"validos":len(validos),"total":format(total,"f"),"revisao":revisao},validos
@@ -213,7 +216,22 @@ def detalhe(nota:Nota,usuario=Depends(obter_usuario_logado)):
     with transacao() as cur:
         permissao(cur,usuario)
         nf,itens=nota_aberta(cur,nota)
-        return {"nota":nf,"existentes":itens}
+        cur.execute("SELECT id FROM public.br_inv_nf_lote WHERE "+KEY,nota.chave())
+        vinculo=cur.fetchone()
+        lote=None
+        if vinculo:
+            l,rows=lote_fiscal(cur,vinculo[0])
+            if not 0<len(rows)<=MAX_ROWS or len(rows)!=l["qtde_itens"]:
+                raise HTTPException(409,"Lote fiscal inconsistente. Confira a regularizacao.")
+            linhas=[{"codigo_interno":r["codigo"],"quantidade":r["quantidade"],"valor_unitario":r["custo"]} for r in rows]
+            confere=False
+            if itens:
+                try:
+                    confere=Counter((r["cod_produto"],d6(r["qtde"]),d6(r["vl_unitario"])) for r in itens)==Counter((r["cod_produto"],Decimal(r["quantidade"]),Decimal(r["custo"])) for r in rows)
+                except (ValueError,InvalidOperation,TypeError,KeyError):
+                    confere=False
+            lote={"id":l["id"],"operacao":l["operacao"],"qtde_itens":l["qtde_itens"],"valor_total":str(l["valor_total"]),"itens":linhas,"ja_importado":bool(itens) and confere,"nf_com_itens":bool(itens)}
+        return {"nota":nf,"existentes":itens,"lote_fiscal":lote}
 
 @router.get("/modelo")
 def modelo(usuario=Depends(obter_usuario_logado)):
@@ -684,7 +702,7 @@ def regularizacao_vincular(lote:str,body:VincularFiscal,usuario=Depends(obter_us
         cur.execute("SELECT 1 FROM public.br_inv_nf_lote WHERE "+KEY,body.nota.chave())
         if cur.fetchone():raise HTTPException(409,"NF ja vinculada.")
         cur.execute("UPDATE public.br_inv_nf_lote SET modelo=%s,serie=%s,sub_serie=%s,numero=%s WHERE id=%s",(*body.nota.chave()[1:],lote))
-        return {"mensagem":"NF vinculada. Importe o Excel do lote na nota correspondente."}
+        return {"mensagem":"NF vinculada. Confira e grave os itens carregados diretamente do lote.","nota":body.nota.model_dump(),"lote_id":lote}
 
 @router.get("/regularizacao/lotes/{lote}/conferir")
 def regularizacao_conferir(lote:str,usuario=Depends(obter_usuario_logado)):

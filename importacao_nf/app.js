@@ -3,9 +3,9 @@ const $=id=>document.getElementById(id), token=localStorage.getItem("brastorno_t
 const base="https://brastorno.consultoriarf.net/brastorno/importacao_nf";
 const money=v=>Number(v||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 const pure=v=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"");
-let notas=[],nota=null,linhas=[],validacao=null,busy=false,fiscal=null;
+let notas=[],nota=null,linhas=[],validacao=null,busy=false,fiscal=null,loteFiscal=null;
 function message(t,kind=""){ $("msg").textContent=pure(t);$("msg").className="status "+kind; }
-function sync(){ $("gravar").disabled=busy||!nota||!validacao?.revisao||!$("fechado").checked; $("desabilitarEstoque").disabled=busy||!nota||!fiscal?.pode_desabilitar||!$("confirmarEstoque").checked||$("operacaoFiscal").value!==fiscal.operacao; }
+function sync(){ $("gravar").disabled=busy||!nota||!validacao?.revisao||!$("fechado").checked; for(const id of ["carregar","adicionar","limpar","arquivo"])$(id).disabled=busy||!!loteFiscal; $("manualExcel").hidden=!!loteFiscal; $("loteOrigem").hidden=!loteFiscal; $("desabilitarEstoque").disabled=busy||!nota||!fiscal?.pode_desabilitar||!$("confirmarEstoque").checked||$("operacaoFiscal").value!==fiscal.operacao; }
 async function api(path,options={}){
  const headers={Authorization:"Bearer "+token,...options.headers};
  const r=await fetch(base+path,{...options,headers,cache:"no-store"});
@@ -33,11 +33,11 @@ function render(){
   const v=validacao?.itens[i]||{};
   if(f&&!pure([l.codigo_interno,v.produto,v.ncm,v.erro,v.aviso].join(" ")).toLowerCase().includes(f))return;
   const tr=body.insertRow();td(tr,i+1);
-  const edit=(field,cls="")=>{const cell=tr.insertCell(),inp=document.createElement("input");inp.value=l[field];inp.className=cls;inp.setAttribute("aria-label",field+" linha "+(i+1));inp.addEventListener("input",()=>{l[field]=inp.value;invalidar();for(const d of body.querySelectorAll("[data-status]"))d.textContent="Validar novamente";for(const d of body.querySelectorAll("[data-derived]"))d.textContent="";});cell.append(inp)};
+  const edit=(field,cls="")=>{if(loteFiscal){td(tr,l[field],cls);return}const cell=tr.insertCell(),inp=document.createElement("input");inp.value=l[field];inp.className=cls;inp.setAttribute("aria-label",field+" linha "+(i+1));inp.addEventListener("input",()=>{l[field]=inp.value;invalidar();for(const d of body.querySelectorAll("[data-status]"))d.textContent="Validar novamente";for(const d of body.querySelectorAll("[data-derived]"))d.textContent="";});cell.append(inp)};
   edit("codigo_interno","code");td(tr,v.produto||"","desc").dataset.derived="1";td(tr,v.unidade||"").dataset.derived="1";td(tr,v.ncm||"").dataset.derived="1";
   edit("quantidade");edit("valor_unitario");td(tr,v.total===undefined?"":money(v.total),"num").dataset.derived="1";
   const st=td(tr,v.erro||v.aviso||(validacao?"OK":"A validar"),v.erro?"error":v.aviso?"warn":"");st.dataset.status="1";
-  const b=document.createElement("button");b.textContent="Remover";b.onclick=()=>{linhas.splice(i,1);invalidar();render()};tr.insertCell().append(b);
+  const ac=tr.insertCell();if(!loteFiscal){const b=document.createElement("button");b.textContent="Remover";b.onclick=()=>{linhas.splice(i,1);invalidar();render()};ac.append(b)}
  });metrics();sync()
 }
 function renderExistentes(items){
@@ -45,7 +45,7 @@ function renderExistentes(items){
  for(const i of items){const tr=$("existing").insertRow();td(tr,i.aut_);td(tr,i.codigo);td(tr,i.produto,"desc");td(tr,i.qtde,"num");td(tr,money(i.vl_unitario),"num");td(tr,money(i.vl_total),"num")}
 }
 async function listar(){
- nota=null;limparFiscal();invalidar();render();renderExistentes([]);$("nfinfo").textContent="";$("historico").replaceChildren();
+ if(loteFiscal)linhas=[];loteFiscal=null;nota=null;limparFiscal();invalidar();render();renderExistentes([]);$("nfinfo").textContent="";$("historico").replaceChildren();
  const empresa=$("empresa").value,numero=$("numero").value||0;
  const d=await (await api("/notas?cod_empresa="+encodeURIComponent(empresa)+"&numero="+encodeURIComponent(numero))).json();
  notas=d.notas;$("notas").replaceChildren(new Option("Selecione", ""));
@@ -53,12 +53,20 @@ async function listar(){
  message(notas.length+" nota(s) encontrada(s).");
 }
 async function selecionar(){
- nota=null;limparFiscal();invalidar();render();renderExistentes([]);$("nfinfo").textContent="";$("historico").replaceChildren();
+ if(loteFiscal)linhas=[];loteFiscal=null;nota=null;limparFiscal();invalidar();render();renderExistentes([]);$("nfinfo").textContent="";$("historico").replaceChildren();
  if($("notas").value==="")return;
  const n=key(notas[Number($("notas").value)]);
  const d=await post("/detalhe",n);nota=n;
  $("nfinfo").textContent=pure("NF "+n.numero+" | Empresa "+n.cod_empresa+" | "+(d.nota.razao_social||d.nota.cliente||"PN "+(d.nota.cod_cliente||d.nota.cod_fornecedor))+" | Total atual CPS: "+money(d.nota.vl_total_nf));
- renderExistentes(d.existentes);await historico();message("Nota selecionada.");
+ renderExistentes(d.existentes);loteFiscal=d.lote_fiscal||null;
+ if(loteFiscal){
+  linhas=[];$("arquivo").value="";$("filtro").value="";
+  $("loteOrigem").textContent=pure("LOTE "+loteFiscal.id.slice(0,8)+" | "+loteFiscal.operacao+" | "+loteFiscal.qtde_itens+" itens | "+money(loteFiscal.valor_total)+" | "+(loteFiscal.ja_importado?"Itens ja gravados; confira o espelho fiscal.":loteFiscal.nf_com_itens?"NF contem itens divergentes; revise no CPS.":"Itens carregados diretamente do inventario."));
+  invalidar();render();
+  if(!loteFiscal.nf_com_itens){linhas=loteFiscal.itens.map(x=>({...x}));render();await validar()}
+  else {message(loteFiscal.ja_importado?"Lote ja importado. Consulte o espelho fiscal.":"NF contem itens divergentes do lote. Corrija no CPS.",loteFiscal.ja_importado?"ok":"err")}
+ }else{message("Nota selecionada.")}
+ await historico();
 }
 async function historico(){
  if(!nota)return;const d=await post("/historico",nota);$("historico").replaceChildren();
@@ -68,7 +76,7 @@ async function validar(){
  if(!nota||!linhas.length)throw Error("Selecione a NF e informe os itens.");
  invalidar();
  validacao=await post("/validar",{nota,itens:linhas});render();renderExistentes(validacao.existentes);
- message(validacao.validos===linhas.length?"Previa validada. Confira os dados e a janela exclusiva do CPS.":"Corrija as linhas com erro e valide novamente.",validacao.validos===linhas.length?"ok":"err")
+ message(validacao.validos===linhas.length?(loteFiscal?"Itens do lote carregados e validados. Confirme a janela exclusiva e grave no CPS.":"Previa validada. Confira os dados e a janela exclusiva do CPS.") :"Corrija as linhas com erro e valide novamente.",validacao.validos===linhas.length?"ok":"err")
 }
 $("sair").onclick=()=>{localStorage.removeItem("brastorno_token");localStorage.removeItem("brastorno_usuario_nome");location.replace("../login.html")};
 $("buscar").onclick=()=>run(listar);$("empresa").onchange=()=>run(listar);$("notas").onchange=()=>run(selecionar);$("hist").onclick=()=>run(historico);
@@ -79,7 +87,7 @@ $("limpar").onclick=()=>{if(linhas.length&&!confirm("Limpar a previa?"))return;l
 $("filtro").oninput=render;$("fechado").onchange=sync;$("validar").onclick=()=>run(validar);
 $("gravar").onclick=()=>run(async()=>{if(!nota||!validacao?.revisao||!$("fechado").checked)throw Error("Valide e confirme antes de gravar.");if(!confirm("Incluir "+linhas.length+" itens na NF "+nota.numero+" ("+money(validacao.total)+")?"))return;
  const body={nota,itens:linhas,revisao:validacao.revisao,cps_fechado:true};
- try{const d=await post("/gravar",body);limparFiscal();linhas=[];invalidar();render();$("arquivo").value="";message(d.mensagem,"ok");try{renderExistentes((await post("/detalhe",nota)).existentes);await historico()}catch(e){message(d.mensagem+" Atualize a consulta manualmente.","ok")}}
+ try{const d=await post("/gravar",body);limparFiscal();linhas=[];invalidar();render();$("arquivo").value="";message(d.mensagem,"ok");try{const atual=await post("/detalhe",nota);renderExistentes(atual.existentes);if(atual.lote_fiscal){loteFiscal=atual.lote_fiscal;$("loteOrigem").textContent="Lote "+loteFiscal.id.slice(0,8)+" | "+loteFiscal.operacao+" | Itens gravados. Aplique a mascara no CPS e consulte o espelho."}await historico()}catch(e){message(d.mensagem+" Atualize a consulta manualmente.","ok")}}
  catch(e){invalidar();render();throw e}
 });
 
@@ -108,4 +116,4 @@ $("desabilitarEstoque").onclick=()=>run(async()=>{
  try{const d=await post("/desabilitar-estoque",{nota,revisao:fiscal.revisao,operacao:$("operacaoFiscal").value,confirmacao:texto,cps_fechado:true});mostrarFiscal(d.espelho);message(d.mensagem,"ok")}catch(e){limparFiscal();throw e}
 });
 
-(async()=>{try{if(!token){location.replace("../login.html");return;}const p=await (await api("/perfil")).json();$("usuario").textContent=pure(p.usuario);for(let i=1;i<=6;i++)$("empresa").add(new Option("Empresa "+i,i));$("app").hidden=false;const qs=new URLSearchParams(location.search);if(/^[1-6]$/.test(qs.get("empresa")||""))$("empresa").value=qs.get("empresa");if(/^\d+$/.test(qs.get("numero")||""))$("numero").value=qs.get("numero");render();await run(listar);if(qs.get("numero")&&notas.length===1){$("notas").value="0";await run(selecionar)}}catch(e){$("fatal").hidden=false;$("fatal").textContent=pure(e.message)}})();
+(async()=>{try{if(!token){location.replace("../login.html");return;}const p=await (await api("/perfil")).json();if(p.versao!==7)throw Error("Backend desatualizado. Instale API V7 e reinicie.");$("usuario").textContent=pure(p.usuario)+" | API V"+p.versao;for(let i=1;i<=6;i++)$("empresa").add(new Option("Empresa "+i,i));$("app").hidden=false;const qs=new URLSearchParams(location.search);if(/^[1-6]$/.test(qs.get("empresa")||""))$("empresa").value=qs.get("empresa");if(/^\d+$/.test(qs.get("numero")||""))$("numero").value=qs.get("numero");render();await run(listar);if(qs.get("numero")){const completa=qs.has("serie")&&qs.has("sub_serie")&&qs.has("modelo");const idx=completa?notas.findIndex(n=>String(n.numero)===qs.get("numero")&&String(n.serie)===qs.get("serie")&&String(n.sub_serie)===qs.get("sub_serie")&&String(n.modelo)===qs.get("modelo")):(notas.length===1?0:-1);if(idx>=0){$("notas").value=String(idx);await run(selecionar)}else if(completa){message("NF vinculada nao disponivel para importacao. Confira a situacao no CPS.","err")}}}catch(e){$("fatal").hidden=false;$("fatal").textContent=pure(e.message)}})();

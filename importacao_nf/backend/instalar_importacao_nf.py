@@ -49,8 +49,8 @@ import importlib.util
 spec=importlib.util.spec_from_file_location("_imp_nf_instalacao",src/"importacao_nf.py")
 candidate_module=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate_module)
-if getattr(candidate_module,"VERSAO",0)!=6:
-    raise RuntimeError("Arquivo de backend desatualizado. Esperada V6; nenhuma alteracao feita.")
+if getattr(candidate_module,"VERSAO",0)!=7:
+    raise RuntimeError("Arquivo de backend desatualizado. Esperada V7; nenhuma alteracao feita.")
 conn=get_conn()
 try:
     cur=conn.cursor()
@@ -79,7 +79,7 @@ try:
     importlib.invalidate_caches()
     mod=importlib.import_module("importacao_nf")
     assert mod.router.prefix=="/brastorno/importacao_nf"
-    assert mod.VERSAO==6
+    assert mod.VERSAO==7
     assert module.read_bytes()==newmodule
     atomic(api,candidate.encode(enc))
 except BaseException:
@@ -88,4 +88,4 @@ except BaseException:
     elif module.exists():module.unlink()
     raise
 print("Backup:",backup)
-print("API de importacao NF V6 instalada. Reinicie o Uvicorn.")
+print("API de importacao NF V7 instalada. Reinicie o Uvicorn.")
