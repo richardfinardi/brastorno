@@ -192,7 +192,7 @@ def conferir(cur,body):
 def perfil(response: Response,usuario=Depends(obter_usuario_logado)):
     response.headers["Cache-Control"]="no-store"
     with transacao() as cur:
-        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":4}
+        return {"usuario":permissao(cur,usuario),"importacao_nf":True,"versao":5}
 
 @router.get("/notas")
 def notas(response: Response,cod_empresa:int=Query(ge=1,le=6),numero:int=Query(default=0,ge=0),usuario=Depends(obter_usuario_logado)):
@@ -460,6 +460,7 @@ class RecorteFiscal(BaseModel):
     cod_empresa: int = Field(ge=1,le=6)
     inicio: date
     fim: date
+    valores: dict[str,str] = Field(default_factory=dict,max_length=20000)
 
 class GerarFiscal(RecorteFiscal):
     revisao: str = Field(min_length=64,max_length=64)
@@ -478,11 +479,25 @@ def acesso_fiscal(cur,usuario):
     return nome
 
 def d6(v):
-    d=Decimal(str(v))
+    if v is None or str(v).strip()=="":raise ValueError("Valor nao informado.")
+    try:d=Decimal(str(v))
+    except InvalidOperation as ex:raise ValueError("Valor numerico invalido.") from ex
     if not d.is_finite():raise ValueError("Valor nao finito.")
     q=d.quantize(Decimal(".000001"),rounding=ROUND_HALF_UP)
     if abs(q-d)>Decimal(".000000001"):raise ValueError("Precisao superior a seis casas.")
     return q
+
+def custo_positivo(v):
+    try:
+        d=Decimal(str(v))
+        if not d.is_finite() or d<=0:return None
+        d=d.quantize(Decimal(".000001"),rounding=ROUND_HALF_UP)
+        return d if Decimal(0)<d<=Decimal("999999999") else None
+    except (InvalidOperation,ValueError,TypeError):return None
+
+def custo_cardex(cards,ids,campo):
+    valores=[custo_positivo(cards[k][0][campo]) for k in ids]
+    return valores[0] if valores and valores[0] is not None and all(v==valores[0] for v in valores) else None
 
 def web_ajustes(e):
     path=Path(__file__).resolve().parent/"inventario_web_brastorno.sqlite3"
@@ -540,8 +555,9 @@ def previa_regularizacao(cur,body):
             WHERE h.cod_empresa=%s AND h.codigo=ANY(%s)""",(e,list(inv_ids)))
         for n in dictrows(cur):nativos[(n["codigo"],n["cod_produto"],n["cod_deposito"])].append(n)
     if card_ids:
-        cur.execute("SELECT id,cod_produto,cod_deposito FROM public.tproduto_cardex WHERE cod_empresa=%s AND id=ANY(%s)",(e,list(card_ids)))
+        cur.execute("SELECT id,cod_produto,cod_deposito,vl_custo_fiscal,vl_custo FROM public.tproduto_cardex WHERE cod_empresa=%s AND id=ANY(%s)",(e,list(card_ids)))
         for c in dictrows(cur):cards[c["id"]].append(c)
+    valores_usados=set()
     for x,p,ant,novo,dif,inv,ids in validos:
         dep=x["cod_deposito"];ref=x["referencia"]
         try:
@@ -550,17 +566,32 @@ def previa_regularizacao(cur,body):
             if any(len(cards[k])!=1 or cards[k][0]["cod_produto"]!=p or cards[k][0]["cod_deposito"]!=dep for k in ids):raise ValueError("Cardex nao conciliado.")
             n=ns[0];codigo=str(n["cod_interno"] or "").strip()
             if not codigo:raise ValueError("Codigo interno ausente.")
-            custo=d6(n["vl_un_fiscal"])
-            if custo<=0:raise ValueError("Valor unitario fiscal historico ausente ou zero.")
-            q=abs(dif);total=(q*custo).quantize(Decimal(".01"),rounding=ROUND_HALF_UP)
-            dados.append({"referencia":ref,"cod_deposito":dep,"cod_produto":p,"codigo_inventario":inv,"ids_cardex":ids,"data":str(x["data_execucao"]),"codigo":codigo,"produto":n["produto"],"saldo":norm(ant),"contado":norm(novo),"diferenca":norm(dif),"quantidade":norm(q),"custo":norm(custo),"total":format(total,"f"),"operacao":"ENTRADA" if dif>0 else "SAIDA"})
+            custo=custo_positivo(n["vl_un_fiscal"]);fonte="INVENTARIO FISCAL"
+            if custo is None:
+                custo=custo_cardex(cards,ids,"vl_custo_fiscal");fonte="CARDEX FISCAL"
+            if custo is None:
+                custo=custo_cardex(cards,ids,"vl_custo");fonte="CARDEX CUSTO"
+            original=custo;fonte_original=fonte if custo is not None else "SEM VALOR"
+            if ref in body.valores:
+                valores_usados.add(ref)
+                try:
+                    custo=decimal(body.valores[ref],Decimal(".000001"),Decimal("999999999"),6)
+                    fonte="INFORMADO MANUALMENTE"
+                except ValueError:
+                    custo=None;fonte="VALOR MANUAL INVALIDO"
+            if custo is None:
+                fonte="SEM VALOR" if ref not in body.valores else fonte
+                erros.append({"referencia":ref,"codigo":codigo,"motivo":"Informe valor unitario fiscal positivo e confirme a previa."})
+            q=abs(dif);total=(q*custo).quantize(Decimal(".01"),rounding=ROUND_HALF_UP) if custo is not None else None
+            dados.append({"referencia":ref,"cod_deposito":dep,"cod_produto":p,"codigo_inventario":inv,"ids_cardex":ids,"data":str(x["data_execucao"]),"codigo":codigo,"produto":n["produto"],"saldo":norm(ant),"contado":norm(novo),"diferenca":norm(dif),"quantidade":norm(q),"custo":norm(custo) if custo is not None else None,"custo_original":norm(original) if original is not None else None,"fonte_original":fonte_original,"fonte_custo":fonte,"total":format(total,"f") if total is not None else None,"operacao":"ENTRADA" if dif>0 else "SAIDA"})
         except (ValueError,TypeError,KeyError,InvalidOperation) as ex:erros.append({"referencia":ref,"motivo":str(ex)})
+    if set(body.valores)-valores_usados:raise HTTPException(409,"Existem valores manuais fora do recorte atual. Limpe os valores e atualize.")
     dados.sort(key=lambda r:(r["operacao"],r["codigo"],r["referencia"]))
     resumo={}
     for op in ("ENTRADA","SAIDA"):
         rows=[r for r in dados if r["operacao"]==op]
-        resumo[op]={"itens":len(rows),"notas":(len(rows)+99)//100,"valor":str(sum((Decimal(r["total"]) for r in rows),Decimal(0)))}
-    return {"itens":dados,"pendencias":erros,"testes":testes,"sem_diferenca":sem,"ja_em_lote":ja,"resumo":resumo,"revisao":digest([e,str(body.inicio),str(body.fim),dados,erros]),"fonte_custo":"TINVENT_DEP_ITENS.VL_UN_FISCAL"}
+        resumo[op]={"itens":len(rows),"notas":(len(rows)+99)//100,"valor":str(sum((Decimal(r["total"]) for r in rows if r["total"] is not None),Decimal(0)))}
+    return {"itens":dados,"pendencias":erros,"testes":testes,"sem_diferenca":sem,"ja_em_lote":ja,"resumo":resumo,"revisao":digest([e,str(body.inicio),str(body.fim),dados,erros]),"fonte_custo":"INVENTARIO / CARDEX / MANUAL"}
 
 @router.post("/regularizacao/previa")
 def regularizacao_previa(body:RecorteFiscal,usuario=Depends(obter_usuario_logado)):
@@ -662,4 +693,4 @@ def verificar_instalacao(cur):
     cur.execute("SELECT cod_empresa,cod_deposito,referencia,resposta,data_execucao FROM public.inventario_api_execucao WHERE false")
     cur.execute("SELECT cod_empresa,codigo,processado FROM public.tinvent_dep WHERE false")
     cur.execute("SELECT cod_empresa,cod_invent_dep,cod_produto,cod_deposito,cod_interno,produto,processado,vl_un_fiscal FROM public.tinvent_dep_itens WHERE false")
-    cur.execute("SELECT cod_empresa,id,cod_produto,cod_deposito FROM public.tproduto_cardex WHERE false")
+    cur.execute("SELECT cod_empresa,id,cod_produto,cod_deposito,vl_custo_fiscal,vl_custo FROM public.tproduto_cardex WHERE false")

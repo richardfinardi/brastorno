@@ -1,21 +1,25 @@
 "use strict";
 const $=id=>document.getElementById(id),base="https://brastorno.consultoriarf.net/brastorno/importacao_nf",token=localStorage.getItem("brastorno_token");
-let previa=null,busy=false;
-const fmt=v=>Number(v).toLocaleString("pt-BR",{maximumFractionDigits:6}),money=v=>Number(v).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+let previa=null,busy=false,valores={},alterado=false;
+const fmt=v=>Number(v).toLocaleString("pt-BR",{maximumFractionDigits:6}),money=v=>v==null?"Pendente":Number(v).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 async function req(path,data){const r=await fetch(base+path,{method:data===undefined?"GET":"POST",headers:{Authorization:"Bearer "+token,...(data===undefined?{}:{"Content-Type":"application/json"})},body:data===undefined?undefined:JSON.stringify(data),cache:"no-store"});if(r.status===401){location.replace("../../login.html");throw Error("Sessao expirada.")}if(!r.ok){let d;try{d=(await r.json()).detail}catch{}throw Error(typeof d==="string"?d:"HTTP "+r.status)}return r}
 async function json(path,data){return (await req(path,data)).json()}
-function recorte(){return {cod_empresa:Number($("empresa").value),inicio:$("inicio").value,fim:$("fim").value}}
+function recorte(){return {cod_empresa:Number($("empresa").value),inicio:$("inicio").value,fim:$("fim").value,valores:{...valores}}}
 function td(tr,v){const c=tr.insertCell();c.textContent=v??"";return c}
 function status(t){$("msg").textContent=t}
 function render(){const d=previa,rows=d?.itens||[],f=$("filtro").value.toLowerCase(),op=$("operacao").value;
- $("linhas").replaceChildren();for(const r of rows.filter(r=>(!op||r.operacao===op)&&(!f||(r.codigo+" "+r.produto).toLowerCase().includes(f)))){const tr=$("linhas").insertRow();for(const v of [r.data,r.codigo,r.produto,r.operacao,fmt(r.saldo),fmt(r.contado),fmt(r.diferenca),money(r.custo),money(Number(r.total)*(r.operacao==="SAIDA"?-1:1))])td(tr,v)}
+ $("linhas").replaceChildren();for(const r of rows.filter(r=>(!op||r.operacao===op)&&(!f||(r.codigo+" "+r.produto).toLowerCase().includes(f)))){const tr=$("linhas").insertRow();for(const v of [String(r.data).slice(0,19).replace("T"," "),r.codigo,r.produto,r.operacao,fmt(r.saldo),fmt(r.contado),fmt(r.diferenca)])td(tr,v);
+ const c=td(tr,""),inp=document.createElement("input");inp.type="text";inp.inputMode="decimal";inp.style.width="115px";inp.placeholder="Informar valor";inp.value=valores[r.referencia]??r.custo??"";inp.disabled=busy;inp.setAttribute("aria-label","Valor unitario "+r.codigo);
+ inp.oninput=()=>{const v=inp.value.trim();if(v)valores[r.referencia]=v;else delete valores[r.referencia];alterado=true;$("gerar").disabled=true;status("Valor alterado. Clique em Atualizar previa para recalcular.")};c.append(inp);
+ td(tr,r.fonte_custo);td(tr,r.total==null?"Pendente":money(Number(r.total)*(r.operacao==="SAIDA"?-1:1)));tr.cells[3].className=r.operacao==="ENTRADA"?"positive":"negative";
+ }
  $("resumo").textContent=rows.length+" ajuste(s) disponivel(is) | "+(d?.ja_em_lote||0)+" ja em lote | "+(d?.testes||0)+" testes excluidos | "+(d?.sem_diferenca||0)+" sem diferenca";
- $("pend").textContent=(d?.pendencias||[]).map(x=>x.referencia+": "+x.motivo).join(" | ")||"Nenhuma pendencia no recorte consultado.";
+ $("pend").textContent=(d?.pendencias||[]).map(x=>(x.codigo||x.referencia)+": "+x.motivo).join(" | ")||"Nenhuma pendencia no recorte consultado.";
  $("kpis").replaceChildren();if(d){const a=d.resumo.ENTRADA,b=d.resumo.SAIDA;for(const [k,v,o] of [["Entradas",a.itens,"ENTRADA"],["Saidas",b.itens,"SAIDA"],["Valor entradas",money(a.valor),"ENTRADA"],["Valor saidas",money(b.valor),"SAIDA"],["Impacto liquido",money(Number(a.valor)-Number(b.valor)),""],["NFs entrada",a.notas,"ENTRADA"],["NFs saida",b.notas,"SAIDA"],["Pendencias",d.pendencias.length,""]]){const btn=document.createElement("button");btn.className="metric";const s=document.createElement("small"),n=document.createElement("b");s.textContent=k;n.textContent=v;btn.append(s,n);btn.onclick=()=>{$("operacao").value=o;render()};$("kpis").append(btn)}}
- $("gerar").disabled=busy||!d||!rows.length||!!d.pendencias.length;
+ $("gerar").disabled=busy||alterado||!d||!rows.length||!!d.pendencias.length;
 }
 async function run(fn){if(busy)return;busy=true;["empresa","inicio","fim","buscar","atualizarLotes","gerar"].forEach(k=>$(k).disabled=true);try{await fn()}catch(e){status(e.message)}finally{busy=false;["empresa","inicio","fim","buscar","atualizarLotes"].forEach(k=>$(k).disabled=false);render()}}
-async function carregar(){previa=null;render();status("Consultando ajustes reais...");previa=await json("/regularizacao/previa",recorte());status("Conferencia atualizada.");await lotes()}
+async function carregar(){previa=null;render();status("Consultando ajustes reais...");previa=await json("/regularizacao/previa",recorte());alterado=false;status(previa.pendencias.length?"Conferencia atualizada. Totais parciais: resolva as pendencias.":"Conferencia atualizada.");await lotes()}
 function botao(c,t,fn){const b=document.createElement("button");b.textContent=t;b.onclick=()=>run(fn);c.append(b," ")}
 async function lotes(){const d=await json("/regularizacao/lotes?cod_empresa="+$("empresa").value);$("lotes").replaceChildren();for(const l of d.lotes){const tr=$("lotes").insertRow();for(const v of [l.id.slice(0,8),l.operacao,l.qtde_itens,money(l.valor_total),l.numero?l.numero+" / "+l.serie:"-",l.numero?"NF vinculada":"Aguardando NF"])td(tr,v);const c=td(tr,"");
  botao(c,"Excel",async()=>{const r=await req("/regularizacao/lotes/"+l.id+"/excel"),u=URL.createObjectURL(await r.blob()),a=document.createElement("a");a.href=u;a.download=l.operacao+"_"+l.id.slice(0,8)+".xlsx";a.click();setTimeout(()=>URL.revokeObjectURL(u),2000)});
@@ -23,6 +27,6 @@ async function lotes(){const d=await json("/regularizacao/lotes?cod_empresa="+$(
  else {botao(c,"Conferir",async()=>{const d=await json("/regularizacao/lotes/"+l.id+"/conferir");tr.cells[5].textContent=d.situacao;$("conferenciaLote").textContent="NF "+l.numero+": "+(d.itens_conferem?"Itens conferem":"Itens divergentes")+" | "+d.situacao+" | "+d.espelho.alertas.join(" | ")+" | Financeiro nao validado."});const a=document.createElement("a");a.href="../../importacao_nf/?empresa="+l.cod_empresa+"&numero="+l.numero;a.textContent="Importar / Espelho";c.append(a)}
  }}
 $("buscar").onclick=()=>run(carregar);$("atualizarLotes").onclick=()=>run(lotes);$("operacao").onchange=render;$("filtro").oninput=render;
-for(const k of ["empresa","inicio","fim"])$(k).onchange=()=>{previa=null;render();$("lotes").replaceChildren();status("Atualize a conferencia.")};
-$("gerar").onclick=()=>run(async()=>{if(!previa)return;const a=previa.resumo.ENTRADA,b=previa.resumo.SAIDA;if(!confirm("Gerar "+a.notas+" NF(s) de entrada e "+b.notas+" de saida? Valores congelados. Valor fiscal historico conferido?"))return;const d=await json("/regularizacao/gerar",{...recorte(),revisao:previa.revisao,confirmacao:"GERAR LOTES FISCAIS"});await carregar();status(d.lotes.length+" lote(s) gerado(s). Baixe os arquivos e vincule as NFs.")});
+for(const k of ["empresa","inicio","fim"])$(k).onchange=()=>{previa=null;valores={};alterado=false;render();$("lotes").replaceChildren();status("Atualize a conferencia.")};
+$("gerar").onclick=()=>run(async()=>{if(!previa)return;const a=previa.resumo.ENTRADA,b=previa.resumo.SAIDA;if(!confirm("Gerar "+a.notas+" NF(s) de entrada e "+b.notas+" de saida? Valores congelados. Valores e respectivas origens conferidos com o fiscal?"))return;const d=await json("/regularizacao/gerar",{...recorte(),revisao:previa.revisao,confirmacao:"GERAR LOTES FISCAIS"});valores={};alterado=false;await carregar();status(d.lotes.length+" lote(s) gerado(s). Baixe os arquivos e vincule as NFs.")});
 (async()=>{try{if(!token){location.replace("../../login.html");return}await json("/perfil");for(let i=1;i<=6;i++)$("empresa").add(new Option("Empresa "+i,i));$("empresa").value=localStorage.getItem("br_invent_empresa")||"1";const now=new Date();$("inicio").value=new Date(now.getFullYear(),now.getMonth(),1,12).toISOString().slice(0,10);$("fim").value=new Date(now.getFullYear(),now.getMonth(),now.getDate(),12).toISOString().slice(0,10);$("app").hidden=false;await run(carregar)}catch(e){$("fatal").hidden=false;$("fatal").textContent=e.message}})();
