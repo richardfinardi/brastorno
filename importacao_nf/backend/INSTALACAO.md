@@ -9,7 +9,6 @@
 - Testar com NF de teste: permissao 0/1, planilha invalida, NCM vazio, repeticao, importacao, mascara de impostos, totais e bloqueios. Nao transmitir NF de teste.
 - A autenticacao existente nao foi alterada. Confirmar login com usuario que tenha somente U_IMP_NF.
 
-- Inventario > Contados: exporta ultima quantidade contada e custo atual para XLSX, pendentes/aplicados positivos; se mais de 100, ZIP com varios XLSX. Sem gravacao de NF. Selecao por filtro ou materiais selecionados.
 
 - Regularizacao fiscal: espelho da NF e alteracao pontual de MOVIMENTA_ESTOQUE para 0, com auditoria, somente apos mascara gravada e confirmacao operacional. Nao modifica ESTOQUE_MOVIMENTADO, financeiro, CFOP ou impostos. Valide o comportamento do CPS na finalizacao em ambiente de teste. O espelho nao libera nem transmite a NF.
 - Exportacao antiga do inventario desativada. A previa de divergencias usa contagens aplicadas, mas nao pode gerar arquivos ate confirmar a fonte persistida dos ajustes reais (saldo imediatamente anterior, quantidade efetiva e identificador da movimentacao).
