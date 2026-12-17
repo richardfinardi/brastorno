@@ -635,7 +635,13 @@ function cpsExibirFalhas(erros){
  var p=$("detalhesFalhasCps"),caixa=$("listaFalhasCps");
  p.hidden=!erros.length;
  caixa.innerHTML=erros.slice(0,300).map(function(row){
-  return "<div><b>"+esc(row.id||"Lote")+"</b>: "+esc(row.erro||"Erro nao identificado")+"</div>"
+  var material=selecaoAplicarCps.get(row.id);
+  var codigo=material&&(material.codigo_interno||material.cod_produto);
+  var titulo=codigo?String(codigo)+(material.produto?" | "+material.produto:""):
+    (/^[a-f0-9]{32}$/i.test(String(row.id||""))?"Material":(row.id||"Lote"));
+  var erro=String(row.erro||"Erro nao identificado");
+  if(codigo&&erro.indexOf("Material "+codigo+": ")===0)erro=erro.slice(("Material "+codigo+": ").length);
+  return "<div><b>"+esc(titulo)+"</b><br>"+esc(erro)+"</div>"
  }).join("")+(erros.length>300?"<p>Exibindo as primeiras 300 falhas.</p>":"");
 }
 function cpsPausar(){
