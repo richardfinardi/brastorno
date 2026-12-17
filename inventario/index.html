@@ -165,7 +165,7 @@
   <div class="campo campo-longo"><label>PESQUISAR MATERIAL</label><input id="buscaContados" placeholder="Codigo ou descricao" autocomplete="off"></div>
   <div class="campo"><label>ULTIMO STATUS</label><select id="statusContados" onchange="BRCarregarContados()">
     <option value="TODOS">Todos</option><option value="PENDENTE">Em conferencia</option>
-    <option value="APLICADA">Aplicada no CPS</option><option value="REJEITADA">Rejeitada</option>
+    <option value="APLICADA">Concluida</option><option value="REJEITADA">Rejeitada</option>
     <option value="RECONTAGEM_SOLICITADA">Recontagem solicitada</option></select></div>
  </div>
  <div class="contados-acoes">
@@ -222,7 +222,7 @@
  </div>
  <p class="progresso-info" id="progressoInfo">Clique em qualquer indicador para identificar os materiais. Os status podem se sobrepor.</p>
 </div>
-<div class="subtop"><h2>Contagens recebidas</h2><select id="statusConferencia" onchange="BRCarregarConferencia()"><option value="PENDENTE">Pendentes</option><option value="APLICADA">Aplicadas</option><option value="REJEITADA">Rejeitadas</option><option value="RECONTAGEM_SOLICITADA">Recontagens solicitadas</option><option value="TODOS">Todas</option></select></div>
+<div class="subtop"><h2>Contagens recebidas</h2><select id="statusConferencia" onchange="BRCarregarConferencia()"><option value="PENDENTE">Pendentes</option><option value="APLICADA">Concluidas</option><option value="REJEITADA">Rejeitadas</option><option value="RECONTAGEM_SOLICITADA">Recontagens solicitadas</option><option value="TODOS">Todas</option></select></div>
 <div class="recontagem-toolbar">
  <div class="recontagem-cabecalho"><strong>Solicitar recontagem</strong><span id="contadorRecontagem">0 item(ns) selecionado(s)</span><button type="button" class="mini" onclick="BRSelecionarTodasRecontagens()">Selecionar todos da tela</button><button type="button" class="mini" onclick="BRLimparRecontagem()">Desmarcar</button></div>
  <div class="recontagem-campos">
@@ -233,7 +233,7 @@
   <button type="button" id="btnSolicitarRecontagem" class="destaque" onclick="BRSolicitarRecontagem()" disabled>Enviar para recontagem</button>
  </div>
  <div id="erroRecontagem" class="erro-recontagem" role="alert" hidden></div>
- <p class="info-suave">Selecione uma ou varias contagens pendentes ou aplicadas. O estoque CPS nao sera alterado ao solicitar recontagem.</p>
+ <p class="info-suave">Selecione uma ou varias contagens pendentes ou concluidas. O estoque CPS nao sera alterado ao solicitar recontagem.</p>
 </div>
 
 <div id="listaConferencia"></div>
@@ -257,4 +257,4 @@
 
 <div class="paginacao-conferencia" id="paginacaoConferencia"></div>
 </section>
-</main><div id="modal" hidden></div><script src="./app.js?v=43-regularizacao-fiscal"></script></body></html>
+</main><div id="modal" hidden></div><script src="./app.js?v=44-conclusao-inventario"></script></body></html>
