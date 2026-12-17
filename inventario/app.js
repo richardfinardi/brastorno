@@ -575,7 +575,7 @@ async function carregarConferencia(){
       "<td class='direita'>"+fmt(qtd)+"</td><td class='direita "+(dif<0?"negativo":"")+"'>"+fmt(dif)+"</td>"+
       "<td class='"+estiloTol+"'>"+esc(tolText)+"</td>"+
       "<td class='direita'>"+moeda(dif*num(r.preco_custo))+"</td>"+
-      "<td>"+(abaixo?"<span class='tag-bloqueio'>ABAIXO DA RESERVA</span>":esc(r.status))+"</td>"+
+      "<td>"+(abaixo?"<span class='tag-bloqueio'>ABAIXO DA RESERVA</span>":esc(r.status==="APLICADA"?"CONCLUIDA":r.status))+"</td>"+
       "<td>"+(r.status==="PENDENTE"?(abaixo?
          "<span class='motivo-bloqueio'>Bloqueado pela reserva.</span>"+
          "<button class='mini' onclick='BRRecontarItem(\""+esc(r.id)+"\")'>Recontar</button>":
@@ -629,7 +629,7 @@ function cpsEmLotesStatus(texto,processados,total,aplicados,falhas){
  $("barraProgressoCps").max=Math.max(1,total||1);
  $("barraProgressoCps").value=Math.min(total||1,processados||0);
  $("resumoProgressoCps").textContent=fmt(processados)+" / "+fmt(total)+" verificados | "+
-  fmt(aplicados)+" aplicados | "+fmt(falhas)+" falha(s)";
+  fmt(aplicados)+" concluidos | "+fmt(falhas)+" falha(s)";
 }
 function cpsExibirFalhas(erros){
  var p=$("detalhesFalhasCps"),caixa=$("listaFalhasCps");
@@ -712,10 +712,10 @@ async function aplicarLoteCps(){
  if(!qtdTotal){aviso("Selecione contagens PENDENTES e sem bloqueio de reserva.",true);return}
  if(new Set(ids).size!==ids.length){aviso("Existem contagens duplicadas na selecao.",true);return}
  var numeroLotes=Math.ceil(qtdTotal/bloco);
- if(!confirm("Aplicar "+fmt(qtdTotal)+" ajustes REAIS no CPS em "+numeroLotes+
+ if(!confirm("Aplicar "+fmt(qtdTotal)+" contagens em "+numeroLotes+
     " lote(s) automatico(s) de ate 50 itens?\nA aplicacao pode ser parcial. Itens aprovados nao sao desfeitos quando outro falha."))return;
  var frase="APLICAR "+qtdTotal;
- if(prompt("Confirme os ajustes de estoque e Kardex. Digite exatamente "+frase,"")!==frase){
+ if(prompt("Confirme a conclusao das contagens e os ajustes de estoque quando necessarios. Digite exatamente "+frase,"")!==frase){
   aviso("Aplicacao cancelada. Nenhum ajuste foi enviado.",true);return
  }
  var empresaInicio=empresa,feitos=0,aplicados=0,falhas=[],parouPorErro=false;
@@ -760,7 +760,7 @@ async function aplicarLoteCps(){
      parou?"PROCESSAMENTO INTERROMPIDO A PEDIDO":falhas.length?"PROCESSAMENTO CONCLUIDO COM FALHAS":"PROCESSAMENTO CONCLUIDO",
      feitos,qtdTotal,aplicados,falhas.length);
   cpsExibirFalhas(falhas);
-  aviso(fmt(aplicados)+" ajuste(s) aplicado(s) no CPS de "+fmt(qtdTotal)+
+  aviso(fmt(aplicados)+" contagem(ns) concluida(s) de "+fmt(qtdTotal)+
     " selecionado(s). "+fmt(falhas.length)+" falha(s)."+
     (feitos<qtdTotal?" "+fmt(qtdTotal-feitos)+" nao enviado(s).":"")+
     " Confira as pendencias na tela.",falhas.length>0||feitos<qtdTotal);
@@ -913,11 +913,11 @@ window.BRSolicitarRecontagem=solicitarRecontagem;
 
 async function decidir(id,aplicar){
  if(aplicar&&!aplicarCpsHabilitado){aviso("Aplicar no CPS esta DESATIVADO em Parametrizacoes > 5. Regras.",true);return}
- if(!confirm(aplicar?"CONFIRMAR GRAVACAO REAL NO CPS? O estoque sera ajustado e registrado no Kardex.":"Rejeitar esta contagem?"))return;
+ if(!confirm(aplicar?"CONFIRMAR CONTAGEM? Se houver ajuste, o estoque sera atualizado no CPS e registrado no Kardex.":"Rejeitar esta contagem?"))return;
  try{
   var acao=aplicar?"aplicar":"rejeitar";
-  await api("/brastorno/inventario/conferencias/"+encodeURIComponent(id)+"/"+acao+"?cod_empresa="+empresa,"POST",{});
-  aviso(aplicar?"Conferencia aplicada no CPS.":"Contagem rejeitada.");
+  var retorno=await api("/brastorno/inventario/conferencias/"+encodeURIComponent(id)+"/"+acao+"?cod_empresa="+empresa,"POST",{});
+  aviso(aplicar?((retorno.resultado||{}).concluido_sem_ajuste?"Contagem concluida. Nenhum ajuste necessario no CPS.":"Contagem concluida no inventario."):"Contagem rejeitada.");
   carregarConferencia();atualizarProgresso();
  }catch(e){aviso(erroMsg(e),true)}
 }
@@ -1313,7 +1313,7 @@ async function atualizarProgresso(){
   $("barraContados").style.width=Math.max(0,Math.min(100,p.pct_contado||0))+"%";
   $("barraInventariados").style.width=Math.max(0,Math.min(100,p.pct_inventariado||0))+"%";
   $("progressoInfo").textContent="Clique nos indicadores para ver os materiais. Contados inclui rejeitados e recontagens;"+
-   " inventariados ja foram aplicados no CPS; em conferencia significa pendente. Os indicadores se sobrepoem.";
+   " inventariados ja foram concluidos, com ajuste no CPS quando necessario; em conferencia significa pendente. Os indicadores se sobrepoem.";
  }catch(e){$("progressoInfo").textContent="Indicadores indisponiveis: "+erroMsg(e)+
    ". Instale o modulo V3.1 na API."}
 }
@@ -1579,7 +1579,7 @@ async function carregarContados(){
   var t="<div class='tabela contados-tabela'><table><thead><tr><th>Selecionar</th><th>Codigo</th>"+
    "<th>Material</th><th>Unid.</th><th>Contador</th><th>Saldo CPS<br>na contagem</th>"+
    "<th>Contado</th><th>Diferenca</th><th>Desvio</th><th>Custo unit.</th>"+
-   "<th>Impacto custo</th><th>Status</th><th>Contagens</th><th>Aplicado CPS?</th><th>Acoes</th></tr></thead><tbody>";
+   "<th>Impacto custo</th><th>Status</th><th>Contagens</th><th title='Indica se houve movimentacao real de estoque em alguma contagem do material'>Ja ajustou CPS?</th><th>Acoes</th></tr></thead><tbody>";
   contadosAtuais.forEach(function(p){
    var cod=Number(p.cod_produto);
    var status=p.status_ultima_contagem||"";
@@ -1600,9 +1600,9 @@ async function carregarContados(){
      "<td class='direita'>"+esc(desvio)+"</td>"+
      "<td class='direita'>"+(custo===null?"-":moeda(custo))+"</td>"+
      "<td class='direita "+(impacto!==null&&impacto<0?"negativo":"")+"'>"+(impacto===null?"-":moeda(impacto))+"</td>"+
-     "<td><span class='status-chip "+cor+"'>"+esc(status.replace(/_/g," "))+"</span></td>"+
+     "<td><span class='status-chip "+cor+"'>"+esc(status==="APLICADA"?"CONCLUIDA":status.replace(/_/g," "))+"</span></td>"+
      "<td class='direita'>"+fmt(p.quantidade_contagens)+"</td>"+
-     "<td>"+(p.ajuste_ja_feito_cps?"<b class='texto-cps'>SIM</b>":"Nao")+"</td>"+
+     "<td>"+(p.ajuste_ja_feito_cps?"<b class='texto-cps'>SIM</b>":status==="APLICADA"?"Nao necessario":"Nao")+"</td>"+
      "<td><div class='botoes-contados'><button type='button' class='mini' onclick='BRHistoricoContado("+cod+")'>Historico</button>"+
      "<button type='button' class='mini botao-teste' onclick='BRDesconsiderarItem("+cod+")'>Desconsiderar teste</button></div></td></tr>";
   });
@@ -1627,7 +1627,7 @@ function historicoContado(codigo){
   html+="<tr><td>"+esc(row.data)+"</td><td>"+esc(row.usuario)+"</td>"+
   "<td class='direita'>"+(row.contado===null?"-":fmt(row.contado))+"</td>"+
   "<td class='direita'>"+(row.saldo_na_contagem===null?"-":fmt(row.saldo_na_contagem))+"</td>"+
-  "<td>"+esc(row.status)+"</td></tr>";
+  "<td>"+esc(row.status==="APLICADA"?"CONCLUIDA":row.status)+"</td></tr>";
  });
  html+="</tbody></table></div>"+
   (p.ajuste_ja_feito_cps?"<p class='erro-caixa'>Atencao: este produto teve ajuste real no CPS. O historico de Kardex permanece.</p>":"")+
@@ -1759,7 +1759,7 @@ async function carregarDetalhesKPI(){
    html+="<tr><td><b>"+esc(p.codigo_interno||p.cod_produto)+"</b></td>"+
    "<td>"+esc(p.produto)+"</td><td>"+esc(p.unidade)+"</td><td>"+esc(p.local_estoque||"")+"</td>"+
    "<td class='direita'>"+fmt(p.qtde_reservada)+"</td>"+
-   "<td>"+esc((p.status_ultima_contagem||"Nao contado").replace(/_/g," "))+"</td>"+
+   "<td>"+esc(p.status_ultima_contagem==="APLICADA"?"CONCLUIDA":(p.status_ultima_contagem||"Nao contado").replace(/_/g," "))+"</td>"+
    "<td>"+fmt(p.quantidade_contagens)+"</td><td>"+fmt(p.quantidade_recontagens)+"</td></tr>";
   });
   html+="</tbody></table></div><div class='paginacao-disponiveis'><span>Pagina "+kpiPagina+"</span>"+
