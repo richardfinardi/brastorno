@@ -633,9 +633,9 @@ function cpsEmLotesStatus(texto,processados,total,aplicados,falhas){
 }
 function cpsExibirFalhas(erros){
  var p=$("detalhesFalhasCps"),caixa=$("listaFalhasCps");
- p.hidden=!erros.length;
+ p.hidden=!erros.length;p.open=!!erros.length;
  caixa.innerHTML=erros.slice(0,300).map(function(row){
-  var material=selecaoAplicarCps.get(row.id);
+  var material=row.material||selecaoAplicarCps.get(row.id)||contagensRecontagem.find(function(x){return x.id===row.id});
   var codigo=material&&(material.codigo_interno||material.cod_produto);
   var titulo=codigo?String(codigo)+(material.produto?" | "+material.produto:""):
     (/^[a-f0-9]{32}$/i.test(String(row.id||""))?"Material":(row.id||"Lote"));
@@ -727,7 +727,7 @@ async function aplicarLoteCps(){
  var empresaInicio=empresa,feitos=0,aplicados=0,falhas=[],parouPorErro=false;
  var b=$("btnAplicarLoteCps"),btnParar=$("btnPararAplicacaoCps");
  aplicacaoCpsEmAndamento=true;pararCpsAposLote=false;
- btnParar.disabled=false;btnParar.textContent="Parar apos o lote atual";
+ btnParar.hidden=false;btnParar.disabled=false;btnParar.textContent="Parar apos o lote atual";
  $("detalhesFalhasCps").hidden=true;$("listaFalhasCps").textContent="";
  b.disabled=true;b.textContent="Aplicando...";
  atualizarSelecaoRecontagem();
@@ -918,14 +918,53 @@ window.BRDestinoRecontagem=destinoRecontagem;
 window.BRSolicitarRecontagem=solicitarRecontagem;
 
 async function decidir(id,aplicar){
+ if(aplicacaoCpsEmAndamento||selecionandoFiltradosCps){aviso("Ja existe um processamento em andamento.",true);return}
  if(aplicar&&!aplicarCpsHabilitado){aviso("Aplicar no CPS esta DESATIVADO em Parametrizacoes > 5. Regras.",true);return}
  if(!confirm(aplicar?"CONFIRMAR CONTAGEM? Se houver ajuste, o estoque sera atualizado no CPS e registrado no Kardex.":"Rejeitar esta contagem?"))return;
+ var material=contagensRecontagem.find(function(x){return x.id===id})||selecaoAplicarCps.get(id);
+ var codigo=material&&(material.codigo_interno||material.cod_produto);
+ var titulo=codigo?String(codigo)+(material.produto?" | "+material.produto:""):"Material selecionado";
+ var btnParar=$("btnPararAplicacaoCps");
+ var alertaNavegacao=function(event){event.preventDefault();event.returnValue=""};
+ if(aplicar){
+  aplicacaoCpsEmAndamento=true;pararCpsAposLote=false;
+  btnParar.disabled=true;btnParar.hidden=true;
+  cpsExibirFalhas([]);
+  atualizarSelecaoRecontagem();
+  window.addEventListener("beforeunload",alertaNavegacao);
+  cpsEmLotesStatus("Verificando "+titulo+"...",0,1,0,0);
+  $("progressoAplicacaoCps").scrollIntoView({block:"nearest",behavior:"smooth"});
+ }
  try{
   var acao=aplicar?"aplicar":"rejeitar";
   var retorno=await api("/brastorno/inventario/conferencias/"+encodeURIComponent(id)+"/"+acao+"?cod_empresa="+empresa,"POST",{});
-  aviso(aplicar?((retorno.resultado||{}).concluido_sem_ajuste?"Contagem concluida. Nenhum ajuste necessario no CPS.":"Contagem concluida no inventario."):"Contagem rejeitada.");
-  carregarConferencia();atualizarProgresso();
- }catch(e){aviso(erroMsg(e),true)}
+  if(aplicar){
+   var semAjuste=(retorno.resultado||{}).concluido_sem_ajuste===true;
+   var mensagem=semAjuste?"Contagem concluida. Nenhum ajuste necessario no CPS.":"Contagem concluida no inventario.";
+   cpsEmLotesStatus(titulo+" | "+mensagem,1,1,1,0);
+   cpsExibirFalhas([]);
+   selecaoRecontagem.delete(id);selecaoAplicarCps.delete(id);
+   aviso(mensagem);
+  }else{aviso("Contagem rejeitada.")}
+ }catch(e){
+  var mensagemErro=erroMsg(e);
+  if(aplicar){
+   var incerto=!e.http||e.http>=500;
+   if(incerto)mensagemErro="Situacao incerta: "+mensagemErro+". Confira o CPS antes de tentar novamente.";
+   cpsEmLotesStatus(incerto?"PROCESSAMENTO INTERROMPIDO":"CONTAGEM NAO CONCLUIDA",incerto?0:1,1,0,1);
+   cpsExibirFalhas([{id:id,material:material,erro:mensagemErro}]);
+   $("detalhesFalhasCps").open=true;
+  }
+  aviso(mensagemErro,true);
+ }finally{
+  if(aplicar){
+   aplicacaoCpsEmAndamento=false;
+   window.removeEventListener("beforeunload",alertaNavegacao);
+   atualizarSelecaoRecontagem();
+  }
+  await carregarConferencia();
+  atualizarProgresso();
+ }
 }
 function csvExport(){
  var linhas=[["Empresa","Codigo","Produto","Unidade","Local","Saldo","Reservado","Preco Custo","Custo Fiscal","OS"]];
