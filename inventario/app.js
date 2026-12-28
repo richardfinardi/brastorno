@@ -271,7 +271,7 @@ function recarregarAba(){
   if(aplicacaoCpsEmAndamento)return;
   limparRecontagem();paginaConferencia=1;carregarConferencia();
  }
- else if(aba==="contados")carregarContados();
+ else if(aba==="contados"){contadosPagina=1;carregarContados()}
  else if(aba==="parametrizacoes"){
   if(paramAbaAtual==="distribuir")carregarDisponiveis();
   else if(paramAbaAtual==="distribuidos")carregarAtribuicoes();
@@ -1604,19 +1604,72 @@ function qtdHistoricoContado(p){
  var r=(p.historico||[])[0]||{};
  return r.contado==null?null:Number(r.contado);
 }
+var camposPainelContados={
+ contados:"kpiContadosTotal",recontagens:"kpiContadosRecontagens",sem_ajuste_cps:"kpiContadosSemAjuste",
+ desvio_medio:"kpiContadosDesvio",impacto_geral:"kpiContadosImpactoGeral",
+ impacto_positivo:"kpiContadosImpactoPositivo",impacto_negativo:"kpiContadosImpactoNegativo"
+};
+function limparPainelContados(mensagem,carregando){
+ var painel=$("painelGerencialContados");
+ if(!painel)return;
+ Object.values(camposPainelContados).forEach(function(id){
+  var el=$(id);el.textContent="—";el.classList.remove("valor-positivo","valor-negativo");
+ });
+ $("kpiContadosRecontagensNota").textContent="Solicitacoes registradas";
+ $("kpiContadosDesvioNota").textContent="Media absoluta";
+ $("kpiContadosNota").textContent=mensagem;
+ $("kpiContadosNota").classList.toggle("painel-contados-aviso",!carregando);
+ painel.setAttribute("aria-busy",String(!!carregando));
+}
+function exibirPainelContados(painel){
+ if(!$("painelGerencialContados"))return;
+ if(!painel){limparPainelContados("Painel indisponivel. Atualize a API no servidor.",false);return}
+ function valido(v){return typeof v==="number"&&Number.isFinite(v)}
+ Object.keys(camposPainelContados).forEach(function(chave){
+  var el=$(camposPainelContados[chave]),v=painel[chave];
+  el.classList.remove("valor-positivo","valor-negativo");
+  if(!valido(v)){el.textContent="—";return}
+  if(chave.indexOf("impacto_")===0){
+   el.textContent=(v>0?"+ ":"")+moeda(v);
+   if(v>0)el.classList.add("valor-positivo");
+   else if(v<0)el.classList.add("valor-negativo");
+  }else if(chave==="desvio_medio"){
+   el.textContent=v.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})+"%";
+  }else el.textContent=fmt(v);
+ });
+ $("kpiContadosRecontagensNota").textContent="Em "+fmt(painel.materiais_com_recontagem)+" material(is)";
+ $("kpiContadosDesvioNota").textContent=fmt(painel.base_desvio)+" com base valida";
+ var avisos=[];
+ if(painel.sem_base_desvio)avisos.push(fmt(painel.sem_base_desvio)+" sem base percentual (CPS zero)");
+ if(painel.sem_quantidade)avisos.push(fmt(painel.sem_quantidade)+" sem saldo/contagem");
+ if(painel.sem_custo)avisos.push("Impacto parcial: "+fmt(painel.sem_custo)+" com diferenca e custo ausente/zerado/invalido");
+ $("kpiContadosNota").textContent="Ultima contagem de cada material | Impacto = diferenca x custo atual"
+   +(avisos.length?" | "+avisos.join(" | "):"");
+ $("kpiContadosNota").classList.toggle("painel-contados-aviso",avisos.length>0);
+ $("painelGerencialContados").setAttribute("aria-busy","false");
+}
 async function carregarContados(){
  if(aba!=="contados")return;
  var e=empresa,request=++serieContados;
+ limparPainelContados("Consultando painel...",true);
  $("listaContados").innerHTML="<div class='carregando'>Consultando contagens...</div>";
  try{
-  var q=urlContados(false),comValores=true,d;
-  try{d=await api(q.replace("/contados?","/contados/valores?"))}
+  var q=urlContados(false),comValores=true,d,erroPainel="";
+  try{d=await api(q.replace("/contados?","/contados/painel?"))}
   catch(ex){
-   if(ex.http!==404)throw ex;
-   comValores=false;
-   d=await api(q);
+   if(ex.http===401||ex.http===403)throw ex;
+   erroPainel=ex.http===404?"Painel indisponivel. Instale a V47 da API no servidor.":
+     "Nao foi possivel consultar o painel. "+erroMsg(ex);
+   try{d=await api(q.replace("/contados?","/contados/valores?"))}
+   catch(antiga){
+    if(antiga.http!==404)throw antiga;
+    comValores=false;
+    d=await api(q);
+   }
   }
   if(e!==empresa||request!==serieContados||aba!=="contados")return;
+  if(erroPainel)limparPainelContados(erroPainel,false);
+  else exibirPainelContados(d.painel);
   contadosAtuais=d.materiais||[];
   contadosAtuais.forEach(function(p){var k=Number(p.cod_produto);if(contadosSelecionados.has(k))contadosSelecionados.set(k,p)});
   $("totalContadosListagem").textContent=fmt(d.total)+" material(is) com contagem registrada"+
@@ -1657,7 +1710,8 @@ async function carregarContados(){
    "<button type='button' "+(!d.tem_mais?"disabled":"")+" onclick='BRContadosPagina(1)'>Proxima</button>";
   atualizarSelecionadosContados();
  }catch(err){
-  if(request!==serieContados)return;
+  if(e!==empresa||request!==serieContados||aba!=="contados")return;
+  limparPainelContados("Falha ao consultar painel: "+erroMsg(err),false);
   $("listaContados").innerHTML="<div class='erro-caixa'>"+esc(erroMsg(err))+"</div>";
   $("paginacaoContados").innerHTML="";
  }

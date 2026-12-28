@@ -439,3 +439,24 @@ th{background:#f0f3f8;color:#596a82;font-weight:900}
 .lista-falhas-cps{max-height:230px;overflow-y:auto;background:white;border:1px solid #e4d6d9;padding:9px 12px;border-radius:8px}
 .lista-falhas-cps>div{padding:5px 0;border-bottom:1px solid #eee5e7;color:#9f3548;overflow-wrap:anywhere}
 @media(max-width:720px){#acoesAplicarLoteCps button{flex:1 1 100%}.progresso-aplicacao-cps{padding:11px}}
+
+
+/* V47 - painel compacto de materiais contados */
+.contados-painel-gerencial{margin:12px 0 9px;padding:11px 12px;background:#f7f9fc;border:1px solid #e0e6ee;border-radius:11px}
+.contados-painel-titulo{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px}
+#contados .contados-painel-titulo h3{margin:0;font-size:13px;font-weight:850}
+.contados-painel-titulo span{color:#738198;font-size:11px;text-align:right}
+.contados-indicadores{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.contados-indicador{min-width:0;min-height:76px;background:#fff;border:1px solid #dce4ee;border-radius:8px;padding:9px 10px;display:flex;flex-direction:column;justify-content:flex-start;gap:2px}
+.contados-indicador>span{font-size:11px;color:#556780;font-weight:800;line-height:1.25}
+.contados-indicador>strong{font-size:clamp(16px,1.38vw,21px);line-height:1.25;color:#142446;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.contados-indicador>small{font-size:10px;color:#738198;line-height:1.25}
+.contados-indicador-liquido{background:#edf2f9;border-color:#ccd7e7}
+.contados-indicador-positivo{background:#f1f7eb;border-color:#d2e2bd}
+.contados-indicador-negativo{background:#fff4f5;border-color:#efd1d5}
+.contados-indicador-positivo>strong,.contados-indicador>strong.valor-positivo{color:#4b732b}
+.contados-indicador-negativo>strong,.contados-indicador>strong.valor-negativo{color:#a33549}
+#kpiContadosNota{margin:7px 0 0;font-size:10px;line-height:1.4;color:#687a92}
+#kpiContadosNota.painel-contados-aviso{color:#945926;font-weight:700}
+@media(min-width:1250px){.contados-indicadores{grid-template-columns:repeat(7,minmax(0,1fr))}}
+@media(max-width:760px){.contados-indicadores{grid-template-columns:repeat(2,minmax(0,1fr))}.contados-painel-gerencial{padding:9px}.contados-indicador{min-height:69px;padding:8px}.contados-indicador>strong{font-size:17px}}
