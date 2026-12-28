@@ -460,3 +460,28 @@ th{background:#f0f3f8;color:#596a82;font-weight:900}
 #kpiContadosNota.painel-contados-aviso{color:#945926;font-weight:700}
 @media(min-width:1250px){.contados-indicadores{grid-template-columns:repeat(7,minmax(0,1fr))}}
 @media(max-width:760px){.contados-indicadores{grid-template-columns:repeat(2,minmax(0,1fr))}.contados-painel-gerencial{padding:9px}.contados-indicador{min-height:69px;padding:8px}.contados-indicador>strong{font-size:17px}}
+
+/* V48 - cabeçalho de filtros por coluna e ordenacao */
+.contados-colunas-barra{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:3px 0 6px}
+#resumoFiltrosColunasContados{margin-right:auto;font-weight:750;font-size:11px;color:#547f2a}
+.contados-th-coluna{padding:4px 5px!important}
+.contados-th-flex{display:flex;align-items:center;justify-content:space-between;gap:3px}
+.contados-ordenar{display:flex;align-items:center;justify-content:flex-start;gap:4px;min-width:0;background:transparent;border:0;padding:5px 4px;font-size:10px;font-weight:900;color:inherit;text-transform:uppercase;letter-spacing:.03em;text-align:left;white-space:nowrap;border-radius:4px}
+.contados-ordenar:hover{background:#e1e7ee}
+.seta-ordem-contados{font-size:12px;color:#8796aa}
+.contados-ordenar.ordenacao-ativa .seta-ordem-contados{color:#a36c00;background:#fff1bd;border-radius:3px;padding:0 2px}
+.contados-btn-filtro{padding:4px;width:25px;height:25px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;background:transparent;border-radius:5px;flex-shrink:0;color:#64758c}
+.contados-btn-filtro:hover{background:#e1e7ee;border-color:#c9d4e0}
+.contados-funil{display:inline-block;width:12px;height:13px;background:currentColor;clip-path:polygon(0 0,100% 0,65% 43%,65% 83%,37% 100%,37% 43%)}
+.contados-btn-filtro.filtro-ativo{color:#fff;background:#708e34;border-color:#708e34}
+.contados-th-coluna.coluna-filtrada{background:#e8f1dc}
+.contados-menu-filtro{position:fixed;z-index:50;width:min(290px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow-y:auto;padding:12px;background:#fff;border:1px solid #d2dce8;border-radius:10px;box-shadow:0 9px 28px #14244630}
+.contados-menu-filtro form{display:flex;flex-direction:column;gap:7px;margin:0}
+.contados-menu-titulo{display:flex;align-items:center;justify-content:space-between;color:#142446;gap:8px}
+.contados-menu-fechar{padding:2px 6px;border:0;background:transparent;color:#687a92}
+.contados-menu-filtro label{display:block;font-size:11px;font-weight:800;color:#687a92}
+.contados-menu-filtro select,.contados-menu-filtro input{width:100%;min-width:0;border:1px solid #dce4ee;padding:8px;border-radius:7px;background:#fff;color:#142446}
+.contados-menu-filtro select:focus,.contados-menu-filtro input:focus{outline:2px solid #708e34}
+.contados-menu-acoes{display:flex;justify-content:flex-end;gap:6px;margin-top:4px}
+.contados-menu-acoes button{padding:7px 10px;font-size:12px}
+#erroFiltroColunaContados{font-size:11px;color:#a33549;font-weight:700;margin:0}

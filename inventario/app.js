@@ -134,6 +134,7 @@ function trocarAba(id){
  if(aplicacaoCpsEmAndamento){aviso("Conclua ou pare os lotes antes de trocar de aba.",true);return}
  if(selecionandoFiltradosCps){aviso("Conclua a selecao dos materiais antes de trocar de aba.",true);return}
  if(id==="contagem"&&isGestor())id="conferencia";
+ if(id!=="contados")fecharFiltroColunaContados();
  if(aba==="conferencia"&&id!=="conferencia"){
    selecaoRecontagem.clear();selecaoAplicarCps.clear();
  }
@@ -163,6 +164,7 @@ function setEmpresa(v){
   aviso("Conclua ou interrompa o processamento antes de trocar de empresa.",true);return
  }
  selecaoRecontagem.clear();selecaoAplicarCps.clear();
+ fecharFiltroColunaContados();filtrosColunasContados={};ordemContados="codigo";direcaoContados="asc";
  contadosSelecionados.clear();contadosAtuais=[];contadosPagina=1;serieContados++;empresa=Number(v)||1;pagina=1;rascunhos={};filtrosAtivos={};filtrosDist={};previewPagina=1;previewSelecionados.clear();
  aplicarCpsHabilitado=false;aplicarCpsConfigurado=false;aplicarCpsDisponivel=false;consultaPermissaoCps++;atualizarVisaoAplicarCps();
  localStorage.setItem("br_invent_empresa",empresa);
@@ -1513,6 +1515,153 @@ function desmarcarContados(){
  document.querySelectorAll("[data-contado-check]").forEach(function(el){el.checked=false});
  atualizarSelecionadosContados();
 }
+var colunasContados=[
+ ["codigo","Codigo","texto"],["produto","Material","texto"],["unidade","Unid.","texto"],
+ ["contador","Contador","texto"],["saldo","Saldo CPS<br>na contagem","numero"],["contado","Contado","numero"],
+ ["diferenca","Diferenca","numero"],["desvio","Desvio","numero"],["custo","Custo unit.","numero"],
+ ["impacto","Impacto custo","numero"],["status","Status","status"],["contagens","Contagens","numero"],
+ ["ajuste","Ja ajustou CPS?","ajuste"]
+];
+var filtrosColunasContados={},ordemContados="codigo",direcaoContados="asc",contadosApi48=false,colunaMenuContados="";
+var opTextoContados=[["contem","Contem"],["nao_contem","Nao contem"],["igual","Igual a"],["diferente","Diferente de"],["vazio","Vazio"],["nao_vazio","Nao vazio"]];
+var opNumeroContados=[["igual","Igual a"],["diferente","Diferente de"],["maior","Maior que"],["maior_igual","Maior ou igual"],["menor","Menor que"],["menor_igual","Menor ou igual"],["entre","Entre"],["vazio","Sem valor"],["nao_vazio","Com valor"]];
+var enumContados={status:[["APLICADA","Concluida"],["PENDENTE","Pendente"],["REJEITADA","Rejeitada"],["RECONTAGEM_SOLICITADA","Recontagem solicitada"]],
+ ajuste:[["SIM","Sim"],["NAO","Nao"],["NAO_NECESSARIO","Nao necessario"]]};
+function colunaContados(chave){return colunasContados.find(function(c){return c[0]===chave})}
+function nomeColunaContados(chave){var c=colunaContados(chave);return c?c[1].replace("<br>"," "):chave}
+function colunasContadosAtivas(){return Object.keys(filtrosColunasContados).length>0||ordemContados!=="codigo"||direcaoContados!=="asc"}
+function paramsColunasContados(){
+ return "&colunas="+encodeURIComponent(JSON.stringify(filtrosColunasContados))+"&ordem="+encodeURIComponent(ordemContados)+"&direcao="+direcaoContados;
+}
+function atualizarResumoColunasContados(){
+ var el=$("resumoFiltrosColunasContados");if(!el)return;
+ var chaves=Object.keys(filtrosColunasContados);
+ el.textContent=chaves.length?chaves.length+" filtro(s): "+chaves.map(nomeColunaContados).join(", "):"";
+ $("limparFiltrosColunasContados").disabled=!colunasContadosAtivas();
+ $("filtrosColunasContadosBarra").hidden=!contadosApi48;
+ $("btnExportarContados").disabled=!contadosApi48&&colunasContadosAtivas();
+}
+function cabecalhosContados(){
+ return "<th>Selecionar</th>"+colunasContados.map(function(c){
+  var chave=c[0],ativa=ordemContados===chave,filtrado=!!filtrosColunasContados[chave];
+  if(!contadosApi48)return "<th>"+c[1]+"</th>";
+  var nome=nomeColunaContados(chave),sort=ativa?(direcaoContados==="asc"?"ascending":"descending"):"none";
+  return "<th aria-sort='"+sort+"' class='contados-th-coluna"+(filtrado?" coluna-filtrada":"")+"'><div class='contados-th-flex'>"+
+   "<button type='button' class='contados-ordenar"+(ativa?" ordenacao-ativa":"")+"' title='Ordenar por "+esc(nome)+"' onclick='BROrdenarColunaContados(\""+chave+"\")'>"+c[1]+
+   "<span aria-hidden='true' class='seta-ordem-contados'>"+(ativa?(direcaoContados==="asc"?"&#9650;":"&#9660;"):"&#8597;")+"</span></button>"+
+   "<button type='button' class='contados-btn-filtro"+(filtrado?" filtro-ativo":"")+"' data-filtro-coluna='"+chave+"' title='Filtrar "+esc(nome)+"' aria-label='Filtrar "+esc(nome)+"' aria-expanded='false' onclick='BRAbrirFiltroColunaContados(\""+chave+"\",this)'><span class='contados-funil' aria-hidden='true'></span></button></div></th>";
+ }).join("")+"<th>Acoes</th>";
+}
+function fecharFiltroColunaContados(foco){
+ var menu=$("menuFiltroColunaContados");
+ if(!menu)return;
+ if(colunaMenuContados){
+  var btn=document.querySelector("[data-filtro-coluna='"+colunaMenuContados+"']");
+  if(btn){btn.setAttribute("aria-expanded","false");if(foco)btn.focus()}
+ }
+ colunaMenuContados="";menu.hidden=true;
+}
+function ordenarColunaContados(chave){
+ if(!contadosApi48||!colunaContados(chave))return;
+ fecharFiltroColunaContados();
+ if(ordemContados===chave)direcaoContados=direcaoContados==="asc"?"desc":"asc";
+ else{ordemContados=chave;direcaoContados="asc"}
+ contadosPagina=1;carregarContados()
+}
+function abrirFiltroColunaContados(chave,btn){
+ var c=colunaContados(chave),menu=$("menuFiltroColunaContados");
+ if(!c||!menu||!contadosApi48)return;
+ if(colunaMenuContados===chave&&!menu.hidden){fecharFiltroColunaContados(true);return}
+ fecharFiltroColunaContados();
+ colunaMenuContados=chave;
+ btn.setAttribute("aria-expanded","true");
+ var anterior=filtrosColunasContados[chave]||{},tipo=c[2],html="<form id='formFiltroColunaContados'><div class='contados-menu-titulo'><strong>Filtrar "+esc(nomeColunaContados(chave))+"</strong><button type='button' class='contados-menu-fechar' aria-label='Fechar filtro' onclick='BRFecharFiltroColunaContados(true)'>&#10005;</button></div>";
+ if(enumContados[tipo]){
+  html+="<label for='valorFiltroColunaContados'>Valor</label><select id='valorFiltroColunaContados'><option value=''>Todos</option>"+
+   enumContados[tipo].map(function(o){return "<option value='"+o[0]+"'>"+o[1]+"</option>"}).join("")+"</select>";
+ }else{
+  var opcoes=tipo==="texto"?opTextoContados:opNumeroContados.slice();
+  if(chave==="desvio")opcoes.push(["sem_base","Sem base (CPS zero)"]);
+  html+="<label for='opFiltroColunaContados'>Condicao</label><select id='opFiltroColunaContados'>"+
+  opcoes.map(function(o){return "<option value='"+o[0]+"'>"+o[1]+"</option>"}).join("")+"</select>"+
+  "<div id='valorFiltroColunaBloco'><label for='valorFiltroColunaContados'>Valor</label><input id='valorFiltroColunaContados' maxlength='120' placeholder='"+(tipo==="numero"?"Ex.: 10,50":"Digite para filtrar")+"' "+(tipo==="numero"?"inputmode='decimal'":"")+" autocomplete='off'></div>"+
+  "<div id='valor2FiltroColunaBloco' hidden><label for='valor2FiltroColunaContados'>Ate</label><input id='valor2FiltroColunaContados' maxlength='120' inputmode='decimal' autocomplete='off'></div>";
+ }
+ html+="<p id='erroFiltroColunaContados' role='alert' hidden></p><div class='contados-menu-acoes'><button type='button' onclick='BRLimparFiltroColunaContados()'>Limpar</button><button class='destaque' type='submit'>Aplicar</button></div></form>";
+ menu.innerHTML=html;
+ if($("opFiltroColunaContados")){
+  $("opFiltroColunaContados").value=anterior.op||(tipo==="texto"?"contem":"igual");
+  $("opFiltroColunaContados").addEventListener("change",visaoFiltroColunaContados);
+  $("valor2FiltroColunaContados").value=anterior.valor2||"";
+ }
+ $("valorFiltroColunaContados").value=anterior.valor||"";
+ visaoFiltroColunaContados();
+ $("formFiltroColunaContados").addEventListener("submit",function(e){e.preventDefault();aplicarFiltroColunaContados()});
+ menu.hidden=false;
+ var r=btn.getBoundingClientRect(),w=menu.offsetWidth,h=menu.offsetHeight;
+ menu.style.left=Math.max(8,Math.min(r.right-w,window.innerWidth-w-8))+"px";
+ menu.style.top=Math.max(8,Math.min(r.bottom+5,window.innerHeight-h-8))+"px";
+ var primeiro=$("opFiltroColunaContados")||$("valorFiltroColunaContados");
+ if(primeiro)primeiro.focus({preventScroll:true});
+}
+function visaoFiltroColunaContados(){
+ var select=$("opFiltroColunaContados");if(!select)return;
+ var op=select.value;
+ $("valorFiltroColunaBloco").hidden=["vazio","nao_vazio","sem_base"].includes(op);
+ $("valor2FiltroColunaBloco").hidden=op!=="entre";
+}
+function numeroFiltroContados(v){
+ var s=v.trim();
+ if(s.indexOf(",")>=0)s=s.replace(/\./g,"").replace(",",".");
+ if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(s))return null;
+ var n=Number(s);
+ return Number.isFinite(n)&&Math.abs(n)<=1e100?n:null;
+}
+function erroFiltroColunaContados(msg){
+ var el=$("erroFiltroColunaContados");el.textContent=msg;el.hidden=false;
+}
+function aplicarFiltroColunaContados(){
+ var chave=colunaMenuContados,c=colunaContados(chave);if(!c)return;
+ var tipo=c[2],valor=$("valorFiltroColunaContados").value.trim();
+ var op=$("opFiltroColunaContados")?$("opFiltroColunaContados").value:"igual";
+ var valor2=$("valor2FiltroColunaContados")?$("valor2FiltroColunaContados").value.trim():"";
+ if(enumContados[tipo]&&!valor){limparFiltroColunaContados();return}
+ if(!["vazio","nao_vazio","sem_base"].includes(op)){
+  if(!valor){erroFiltroColunaContados("Informe um valor.");return}
+  if(tipo==="numero"){
+   var n=numeroFiltroContados(valor),n2=numeroFiltroContados(valor2);
+   if(n===null){erroFiltroColunaContados("Informe um numero valido.");return}
+   if(op==="entre"&&(n2===null||n>n2)){erroFiltroColunaContados("Informe um intervalo valido (inicio menor ou igual ao fim).");return}
+  }
+ }
+ filtrosColunasContados[chave]={op:op,valor:["vazio","nao_vazio","sem_base"].includes(op)?"":valor,valor2:op==="entre"?valor2:""};
+ fecharFiltroColunaContados();desmarcarContados();contadosPagina=1;carregarContados();
+}
+function limparFiltroColunaContados(){
+ var chave=colunaMenuContados;if(!chave)return;
+ delete filtrosColunasContados[chave];fecharFiltroColunaContados();desmarcarContados();contadosPagina=1;carregarContados();
+}
+function limparTodosFiltrosColunasContados(){
+ filtrosColunasContados={};ordemContados="codigo";direcaoContados="asc";
+ fecharFiltroColunaContados();desmarcarContados();contadosPagina=1;carregarContados();
+}
+window.BROrdenarColunaContados=ordenarColunaContados;
+window.BRAbrirFiltroColunaContados=abrirFiltroColunaContados;
+window.BRFecharFiltroColunaContados=fecharFiltroColunaContados;
+window.BRLimparFiltroColunaContados=limparFiltroColunaContados;
+window.BRLimparTodosFiltrosColunasContados=limparTodosFiltrosColunasContados;
+document.addEventListener("click",function(e){
+ var menu=$("menuFiltroColunaContados");
+ if(menu&&!menu.hidden&&!menu.contains(e.target)&&!e.target.closest("[data-filtro-coluna]"))fecharFiltroColunaContados();
+});
+document.addEventListener("keydown",function(e){
+ var menu=$("menuFiltroColunaContados");if(e.key==="Escape"&&menu&&!menu.hidden)fecharFiltroColunaContados(true);
+});
+document.addEventListener("scroll",function(e){
+ var menu=$("menuFiltroColunaContados");if(menu&&!menu.hidden&&!menu.contains(e.target))fecharFiltroColunaContados();
+},true);
+window.addEventListener("resize",function(){fecharFiltroColunaContados()});
+
 function contadosPaginaAlterar(n){
  contadosPagina=Math.max(1,contadosPagina+n);carregarContados();
 }
@@ -1534,7 +1683,9 @@ async function exportarContadosExcel(){
  btn.disabled=true;btn.textContent="Gerando Excel...";
  try{
   // Exporta TODOS os itens do filtro, nao apenas a pagina atualmente exibida.
-  var r=await fetch(API+urlContados(true),{
+  var url=contadosApi48?urlContados(true).replace("/contados/exportar?","/contados/exportar-filtrados?")+paramsColunasContados():urlContados(true);
+  if(!contadosApi48&&colunasContadosAtivas())throw Error("Instale a V48 para exportar os filtros de coluna.");
+  var r=await fetch(API+url,{
    method:"GET",headers:{"Authorization":"Bearer "+t,
      "Accept":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
    cache:"no-store"
@@ -1651,33 +1802,39 @@ function exibirPainelContados(painel){
 async function carregarContados(){
  if(aba!=="contados")return;
  var e=empresa,request=++serieContados;
+ fecharFiltroColunaContados();
+ var tabelaAnterior=document.querySelector("#listaContados .contados-tabela"),scrollX=tabelaAnterior?tabelaAnterior.scrollLeft:0;
  limparPainelContados("Consultando painel...",true);
  $("listaContados").innerHTML="<div class='carregando'>Consultando contagens...</div>";
  try{
-  var q=urlContados(false),comValores=true,d,erroPainel="";
-  try{d=await api(q.replace("/contados?","/contados/painel?"))}
+  var q=urlContados(false),comValores=true,d,erroPainel="",v48=true;
+  try{d=await api(q.replace("/contados?","/contados/filtrados?")+paramsColunasContados())}
   catch(ex){
-   if(ex.http===401||ex.http===403)throw ex;
-   erroPainel=ex.http===404?"Painel indisponivel. Instale a V47 da API no servidor.":
-     "Nao foi possivel consultar o painel. "+erroMsg(ex);
-   try{d=await api(q.replace("/contados?","/contados/valores?"))}
-   catch(antiga){
-    if(antiga.http!==404)throw antiga;
-    comValores=false;
-    d=await api(q);
+   if(ex.http===401||ex.http===403||colunasContadosAtivas())throw ex;
+   if(ex.http!==404)throw ex;
+   v48=false;
+   try{d=await api(q.replace("/contados?","/contados/painel?"))}
+   catch(painel){
+    if(painel.http===401||painel.http===403)throw painel;
+    erroPainel=painel.http===404?"Painel indisponivel. Instale a V48 da API no servidor.":"Nao foi possivel consultar o painel. "+erroMsg(painel);
+    try{d=await api(q.replace("/contados?","/contados/valores?"))}
+    catch(antiga){
+     if(antiga.http!==404)throw antiga;
+     comValores=false;
+     d=await api(q);
+    }
    }
   }
   if(e!==empresa||request!==serieContados||aba!=="contados")return;
+  contadosApi48=v48;
+  atualizarResumoColunasContados();
   if(erroPainel)limparPainelContados(erroPainel,false);
   else exibirPainelContados(d.painel);
   contadosAtuais=d.materiais||[];
   contadosAtuais.forEach(function(p){var k=Number(p.cod_produto);if(contadosSelecionados.has(k))contadosSelecionados.set(k,p)});
   $("totalContadosListagem").textContent=fmt(d.total)+" material(is) com contagem registrada"+
-    (comValores?"":" | Atualize a API para exibir o custo");
-  var t="<div class='tabela contados-tabela'><table><thead><tr><th>Selecionar</th><th>Codigo</th>"+
-   "<th>Material</th><th>Unid.</th><th>Contador</th><th>Saldo CPS<br>na contagem</th>"+
-   "<th>Contado</th><th>Diferenca</th><th>Desvio</th><th>Custo unit.</th>"+
-   "<th>Impacto custo</th><th>Status</th><th>Contagens</th><th title='Indica se houve movimentacao real de estoque em alguma contagem do material'>Ja ajustou CPS?</th><th>Acoes</th></tr></thead><tbody>";
+    (comValores?"":" | Atualize a API para exibir o custo")+(v48?"":" | Instale a V48 para filtros por coluna");
+  var t="<div class='tabela contados-tabela'><table><thead><tr>"+cabecalhosContados()+"</tr></thead><tbody>";
   contadosAtuais.forEach(function(p){
    var cod=Number(p.cod_produto);
    var status=p.status_ultima_contagem||"";
@@ -1705,6 +1862,7 @@ async function carregarContados(){
      "<button type='button' class='mini botao-teste' onclick='BRDesconsiderarItem("+cod+")'>Desconsiderar teste</button></div></td></tr>";
   });
   $("listaContados").innerHTML=t+(contadosAtuais.length?"":"<tr><td colspan='15'>Nenhum material contado neste filtro.</td></tr>")+"</tbody></table></div>";
+  var tabelaNova=document.querySelector("#listaContados .contados-tabela");if(tabelaNova)tabelaNova.scrollLeft=scrollX;
   $("paginacaoContados").innerHTML="<span>Pagina "+contadosPagina+" | "+fmt(d.total)+" materiais</span>"+
    "<button type='button' "+(contadosPagina===1?"disabled":"")+" onclick='BRContadosPagina(-1)'>Anterior</button>"+
    "<button type='button' "+(!d.tem_mais?"disabled":"")+" onclick='BRContadosPagina(1)'>Proxima</button>";
@@ -1712,6 +1870,7 @@ async function carregarContados(){
  }catch(err){
   if(e!==empresa||request!==serieContados||aba!=="contados")return;
   limparPainelContados("Falha ao consultar painel: "+erroMsg(err),false);
+  atualizarResumoColunasContados();
   $("listaContados").innerHTML="<div class='erro-caixa'>"+esc(erroMsg(err))+"</div>";
   $("paginacaoContados").innerHTML="";
  }
